@@ -1,0 +1,40 @@
+name: Review pull request
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, ready_for_review]
+
+# The reviewer only reads repository and pull-request data. Unspecified
+# permissions are disabled.
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: reviewer-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    if: github.event.action == 'ready_for_review' || github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      # pull_request_target can access secrets, so run only the trusted base
+      # revision. The pull request's code is fetched by the reviewer as data
+      # through the read-only GitHub MCP connection; it is never executed.
+      - name: Check out trusted reviewer
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+
+      - name: Review pull request
+        uses: ./
+        with:
+          repository: ${{ github.repository }}
+          pr-number: ${{ github.event.pull_request.number }}
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.REVIEWER_GITHUB_TOKEN || github.token }}

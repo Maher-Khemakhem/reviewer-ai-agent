@@ -1,0 +1,14 @@
+FROM python:3.14.8-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+WORKDIR /app
+COPY pyproject.toml README.md ./
+COPY src ./src
+
+RUN python -m pip install --no-cache-dir . \
+    && mkdir -p /data \
+    && chown 65532:65532 /data
+
+USER 65532:65532

@@ -1,0 +1,64 @@
+services:
+  receiver:
+    build:
+      context: .
+      dockerfile: Dockerfile.webhook
+    image: reviewer-ai-webhook:local
+    command: ["python", "-m", "reviewer_ai.webhook", "serve"]
+    environment:
+      GITHUB_WEBHOOK_SECRET_FILE: /run/secrets/webhook_secret
+      REVIEWER_REPOSITORY: ${REVIEWER_REPOSITORY:?Set REVIEWER_REPOSITORY}
+      REVIEWER_WEBHOOK_DB: /data/deliveries.sqlite3
+      REVIEWER_WEBHOOK_HOST: 0.0.0.0
+      REVIEWER_WEBHOOK_PORT: "8080"
+    secrets:
+      - webhook_secret
+    volumes:
+      - review_data:/data
+    ports:
+      - "127.0.0.1:8080:8080"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.webhook
+    image: reviewer-ai-webhook:local
+    command: ["python", "-m", "reviewer_ai.webhook", "worker"]
+    environment:
+      GITHUB_APP_ID: ${GITHUB_APP_ID:?Set GITHUB_APP_ID}
+      GITHUB_APP_PRIVATE_KEY_FILE: /run/secrets/github_app_key
+      GROQ_API_KEY_FILE: /run/secrets/groq_api_key
+      REVIEWER_REPOSITORY: ${REVIEWER_REPOSITORY:?Set REVIEWER_REPOSITORY}
+      REVIEWER_WEBHOOK_DB: /data/deliveries.sqlite3
+    secrets:
+      - github_app_key
+      - groq_api_key
+    volumes:
+      - review_data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+volumes:
+  review_data:
+
+secrets:
+  webhook_secret:
+    file: ${REVIEWER_SECRET_DIR:?Set REVIEWER_SECRET_DIR}/webhook_secret
+  github_app_key:
+    file: ${REVIEWER_SECRET_DIR:?Set REVIEWER_SECRET_DIR}/github-app.pem
+  groq_api_key:
+    file: ${REVIEWER_SECRET_DIR:?Set REVIEWER_SECRET_DIR}/groq_api_key

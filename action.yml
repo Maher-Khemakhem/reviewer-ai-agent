@@ -1,0 +1,33 @@
+name: Reviewer AI
+description: Run a read-only AI correctness review for a GitHub pull request.
+
+inputs:
+  repository:
+    description: Repository containing the pull request, in owner/repo form.
+    required: true
+  pr-number:
+    description: Pull request number to review.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Install uv and Python
+      uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+      with:
+        version: "0.12.21"
+        python-version: "3.14.8"
+        enable-cache: false
+
+    - name: Run Reviewer AI
+      shell: bash
+      env:
+        REVIEWER_TARGET_REPOSITORY: ${{ inputs.repository }}
+        REVIEWER_TARGET_PR_NUMBER: ${{ inputs.pr-number }}
+      run: >-
+        uv run --project "$GITHUB_ACTION_PATH" --no-dev reviewer review
+        "$REVIEWER_TARGET_REPOSITORY" "$REVIEWER_TARGET_PR_NUMBER" --json
+
+branding:
+  icon: search
+  color: purple

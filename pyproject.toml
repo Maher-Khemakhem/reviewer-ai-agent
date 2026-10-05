@@ -1,0 +1,49 @@
+[project]
+name = "reviewer-ai-agent"
+version = "0.1.0"
+description = "Precision-first multi-agent pull request reviewer built with LangGraph and MCP"
+readme = "README.md"
+requires-python = ">=3.14.8"
+dependencies = [
+    "langchain[mcp]>=1.4.0",
+    "langchain-groq>=1.0.0",
+    "langgraph>=1.2.12",
+    "PyJWT[crypto]>=2.10",
+    "pydantic>=2.10",
+    "pydantic-settings>=2.7",
+    "rich>=13.9",
+    "typer>=0.15",
+    "uvicorn>=0.38",
+]
+
+[project.scripts]
+reviewer = "reviewer_ai.cli:app"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-asyncio>=0.25",
+    "ruff>=0.9",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/reviewer_ai"]
+
+[tool.pytest.ini_options]
+addopts = "-q"
+asyncio_mode = "auto"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "ASYNC", "RUF"]
+
+[tool.ruff.format]
+quote-style = "double"
