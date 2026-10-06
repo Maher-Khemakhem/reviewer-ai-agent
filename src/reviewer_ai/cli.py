@@ -20,16 +20,18 @@ def main() -> None:
 
 def _render(findings: list[Finding]) -> None:
     if not findings:
-        console.print("[green]No high-confidence correctness findings.[/green]")
+        console.print("[green]No high-confidence findings.[/green]")
         return
     table = Table(title=f"{len(findings)} high-confidence finding(s)")
     table.add_column("Severity")
+    table.add_column("Category")
     table.add_column("Location")
     table.add_column("Confidence", justify="right")
     table.add_column("Finding")
     for finding in findings:
         table.add_row(
             finding.severity.value,
+            finding.category.value,
             f"{finding.file}:{finding.line}",
             f"{finding.confidence:.0%}",
             f"{finding.title}\n{finding.rationale}\nFix: {finding.suggested_fix}",

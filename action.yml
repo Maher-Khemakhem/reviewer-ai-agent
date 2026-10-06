@@ -1,5 +1,5 @@
 name: Reviewer AI
-description: Run a read-only AI correctness review for a GitHub pull request.
+description: Run a read-only multi-agent AI review for a GitHub pull request.
 
 inputs:
   repository:

@@ -1,21 +1,191 @@
 import asyncio
+from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 from typing import Any
 
 from langgraph.graph import END, START, StateGraph
 
-from reviewer_ai.domain.state import BugReviewState, ReviewState
-from reviewer_ai.github.diff import parse_changed_files
+from reviewer_ai.domain.models import ChangedFile, Finding, Severity
+from reviewer_ai.domain.state import ReviewState, SpecialistReviewState
+from reviewer_ai.github.diff import is_changed_line, parse_changed_files
 from reviewer_ai.mcp.github import PullRequestReader
 
 
 @dataclass(frozen=True)
 class ReviewLimits:
     max_diff_chars: int
+    max_findings: int = 5
 
 
-def build_review_graph(pr_reader: PullRequestReader, bug_reviewer: Any, limits: ReviewLimits):
-    """Compile the Milestone 1 workflow: fetch PR, then run the bug subgraph."""
+_CODE_SUFFIXES = {
+    ".c",
+    ".cc",
+    ".cpp",
+    ".cs",
+    ".go",
+    ".java",
+    ".js",
+    ".jsx",
+    ".kt",
+    ".kts",
+    ".php",
+    ".py",
+    ".rb",
+    ".rs",
+    ".scala",
+    ".sh",
+    ".sql",
+    ".swift",
+    ".ts",
+    ".tsx",
+}
+_CONFIG_SUFFIXES = {".json", ".toml", ".yaml", ".yml"}
+_SECURITY_SIGNALS = {
+    "auth",
+    "cookie",
+    "cors",
+    "credential",
+    "crypto",
+    "jwt",
+    "password",
+    "permission",
+    "redirect",
+    "role",
+    "secret",
+    "session",
+    "shell",
+    "sql",
+    "token",
+    "upload",
+}
+_PERFORMANCE_SIGNALS = {
+    "await ",
+    "cache",
+    "database",
+    "for ",
+    "join",
+    "query",
+    "select ",
+    "sleep",
+    "sort(",
+    "while ",
+}
+_SEVERITY_ORDER = {
+    Severity.CRITICAL: 0,
+    Severity.HIGH: 1,
+    Severity.MEDIUM: 2,
+    Severity.LOW: 3,
+}
+
+
+def _is_test_path(path: str) -> bool:
+    normalized = path.casefold().replace("\\", "/")
+    name = PurePosixPath(normalized).name
+    return (
+        "/test/" in f"/{normalized}/"
+        or "/tests/" in f"/{normalized}/"
+        or name.startswith("test_")
+        or ".test." in name
+        or ".spec." in name
+    )
+
+
+def select_reviewers(
+    changed_files: list[ChangedFile],
+    diff: str,
+    available: set[str],
+) -> list[str]:
+    """Choose useful specialists without spending model calls on irrelevant changes."""
+
+    paths = [item.path.casefold() for item in changed_files if item.added_lines]
+    if not paths:
+        return []
+
+    selected: list[str] = []
+    if "correctness" in available:
+        selected.append("correctness")
+
+    reviewable_paths = [
+        path
+        for path in paths
+        if PurePosixPath(path).suffix in _CODE_SUFFIXES | _CONFIG_SUFFIXES
+        or path.endswith("dockerfile")
+    ]
+    production_code = [
+        path
+        for path in reviewable_paths
+        if PurePosixPath(path).suffix in _CODE_SUFFIXES and not _is_test_path(path)
+    ]
+    searchable = f"{' '.join(paths)}\n{diff}".casefold()
+
+    if "security" in available and (
+        reviewable_paths or any(signal in searchable for signal in _SECURITY_SIGNALS)
+    ):
+        selected.append("security")
+    if "tests" in available and production_code:
+        selected.append("tests")
+    if (
+        "performance" in available
+        and production_code
+        and any(signal in searchable for signal in _PERFORMANCE_SIGNALS)
+    ):
+        selected.append("performance")
+
+    selected.extend(sorted(available - set(selected) - set(_KNOWN_REVIEWERS)))
+    return selected
+
+
+_KNOWN_REVIEWERS = {"correctness", "security", "tests", "performance"}
+
+
+def verify_findings(
+    candidates: list[Finding],
+    changed_files: list[ChangedFile],
+    max_findings: int,
+) -> list[Finding]:
+    """Apply the final deterministic evidence, confidence, and duplication gate."""
+
+    accepted: dict[tuple[str, int, str], Finding] = {}
+    for finding in candidates:
+        if finding.confidence < 0.65:
+            continue
+        if not is_changed_line(changed_files, finding.file, finding.line):
+            continue
+        normalized_title = " ".join(finding.title.casefold().split())
+        key = (finding.file, finding.line, normalized_title)
+        previous = accepted.get(key)
+        if previous is None or (_SEVERITY_ORDER[finding.severity], -finding.confidence) < (
+            _SEVERITY_ORDER[previous.severity],
+            -previous.confidence,
+        ):
+            accepted[key] = finding
+
+    return sorted(
+        accepted.values(),
+        key=lambda item: (
+            _SEVERITY_ORDER[item.severity],
+            -item.confidence,
+            item.file,
+            item.line,
+        ),
+    )[:max_findings]
+
+
+def build_review_graph(
+    pr_reader: PullRequestReader,
+    reviewer_or_reviewers: Any,
+    limits: ReviewLimits,
+):
+    """Compile the parent graph with routed, parallel specialist subgraphs."""
+
+    reviewers = (
+        dict(reviewer_or_reviewers)
+        if isinstance(reviewer_or_reviewers, Mapping)
+        else {"correctness": reviewer_or_reviewers}
+    )
+    if not reviewers:
+        raise ValueError("At least one reviewer is required")
 
     async def fetch_pr(state: ReviewState) -> dict[str, object]:
         metadata, full_diff = await asyncio.gather(
@@ -29,23 +199,67 @@ def build_review_graph(pr_reader: PullRequestReader, bug_reviewer: Any, limits: 
             "changed_files": parse_changed_files(diff),
         }
 
-    async def review_bugs(state: ReviewState) -> dict[str, object]:
-        if state.metadata is None:
-            raise RuntimeError("PR metadata was not loaded")
-        result = await bug_reviewer.ainvoke(
-            BugReviewState(
-                metadata=state.metadata,
-                diff=state.diff,
-                changed_files=state.changed_files,
+    async def route_reviewers(state: ReviewState) -> dict[str, object]:
+        return {
+            "selected_reviewers": select_reviewers(
+                state.changed_files,
+                state.diff,
+                set(reviewers),
             )
-        )
-        findings = result.findings if isinstance(result, BugReviewState) else result["findings"]
-        return {"findings": findings}
+        }
+
+    def make_review_node(name: str, reviewer: Any):
+        async def review(state: ReviewState) -> dict[str, object]:
+            if name not in state.selected_reviewers:
+                return {}
+            if state.metadata is None:
+                raise RuntimeError("PR metadata was not loaded")
+            try:
+                result = await reviewer.ainvoke(
+                    SpecialistReviewState(
+                        metadata=state.metadata,
+                        diff=state.diff,
+                        changed_files=state.changed_files,
+                    )
+                )
+            except Exception as exc:
+                return {"reviewer_errors": [f"{name}: {type(exc).__name__}"]}
+            raw_findings = (
+                result.findings if isinstance(result, SpecialistReviewState) else result["findings"]
+            )
+            findings = [
+                item if isinstance(item, Finding) else Finding.model_validate(item)
+                for item in raw_findings
+            ]
+            return {"candidate_findings": findings}
+
+        return review
+
+    async def verify(state: ReviewState) -> dict[str, object]:
+        if state.selected_reviewers and len(state.reviewer_errors) == len(state.selected_reviewers):
+            failed = ", ".join(state.selected_reviewers)
+            raise RuntimeError(f"All selected reviewers failed: {failed}")
+        return {
+            "findings": verify_findings(
+                state.candidate_findings,
+                state.changed_files,
+                limits.max_findings,
+            )
+        }
 
     builder = StateGraph(ReviewState)
     builder.add_node("fetch_pull_request", fetch_pr)
-    builder.add_node("bug_reviewer", review_bugs)
+    builder.add_node("route_reviewers", route_reviewers)
+    review_nodes: list[str] = []
+    for name, reviewer in reviewers.items():
+        node_name = f"review_{name}"
+        review_nodes.append(node_name)
+        builder.add_node(node_name, make_review_node(name, reviewer))
+    builder.add_node("verify_findings", verify)
     builder.add_edge(START, "fetch_pull_request")
-    builder.add_edge("fetch_pull_request", "bug_reviewer")
-    builder.add_edge("bug_reviewer", END)
+    builder.add_edge("fetch_pull_request", "route_reviewers")
+    for node_name in review_nodes:
+        builder.add_edge("route_reviewers", node_name)
+    builder.add_edge(review_nodes, "verify_findings")
+    builder.add_edge("verify_findings", END)
     return builder.compile()

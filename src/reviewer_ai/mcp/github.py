@@ -20,6 +20,24 @@ class FileContextReader(Protocol):
     async def read(self, pr: PullRequestRef, path: str) -> str: ...
 
 
+class CachedFileContextReader:
+    """Deduplicate file reads shared by concurrently running specialist subgraphs."""
+
+    def __init__(self, delegate: FileContextReader) -> None:
+        self._delegate = delegate
+        self._tasks: dict[tuple[str, int, str], asyncio.Task[str]] = {}
+        self._lock = asyncio.Lock()
+
+    async def read(self, pr: PullRequestRef, path: str) -> str:
+        key = (pr.slug, pr.number, path)
+        async with self._lock:
+            task = self._tasks.get(key)
+            if task is None:
+                task = asyncio.create_task(self._delegate.read(pr, path))
+                self._tasks[key] = task
+        return await task
+
+
 def _logical_tool_name(name: str) -> str:
     return name.removeprefix("github_")
 

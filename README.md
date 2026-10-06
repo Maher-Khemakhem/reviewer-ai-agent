@@ -1,29 +1,35 @@
 # Reviewer AI Agent
 
-A precision-first pull request reviewer built with LangGraph and MCP. The current milestone
-fetches a real GitHub pull request, runs one compiled correctness-reviewer subgraph, and prints
-structured, line-anchored findings. It never posts comments.
+A precision-first, multi-agent pull request reviewer built with LangGraph and MCP. It fetches a
+real GitHub pull request, routes the change to relevant specialist subgraphs, verifies their
+combined output, and prints structured, line-anchored findings. It never posts comments.
 
-## Milestone 1 architecture
+## Multi-agent architecture
 
 ```text
-CLI
- └─ review graph
-     ├─ fetch PR metadata + diff       [GitHub MCP: pull_request_read]
-     └─ compiled bug-review subgraph
-         ├─ fetch changed-file context [GitHub MCP: get_file_contents]
-         └─ schema-constrained review  [Groq API]
+CLI / GitHub Action
+ └─ parent review graph
+     ├─ fetch PR metadata + diff          [GitHub MCP: pull_request_read]
+     ├─ route relevant specialists
+     ├─ parallel specialist subgraphs
+     │   ├─ correctness
+     │   ├─ security
+     │   ├─ tests
+     │   └─ performance when relevant
+     └─ verify, deduplicate, rank, and limit findings
 ```
 
 The GitHub MCP connection requests read-only mode and only the `pull_requests` and `repos`
-toolsets. The application then applies a second local allowlist. The bug reviewer receives only
-a narrow `FileContextReader`; it cannot access PR comments, write tools, or the broader MCP
-connection.
+toolsets. The application then applies a second local allowlist. Each specialist receives only a
+narrow `FileContextReader`; it cannot access PR comments, write tools, or the broader MCP
+connection. Concurrent specialists share a file-context cache, so the same file is retrieved only
+once per run.
 
 PR titles, descriptions, diffs, and file contents are untrusted. They are placed in nonce-bearing
-data boundaries, and the reviewer prompt explicitly treats content inside those boundaries as
+data boundaries, and every specialist prompt explicitly treats content inside those boundaries as
 data rather than instructions. Model findings are discarded unless they point to an actual added
-line in the fetched diff.
+line in the fetched diff. A final deterministic verifier removes weak or duplicate findings,
+orders them by severity and confidence, and applies the global findings limit.
 
 ## Requirements
 
@@ -104,11 +110,11 @@ Tests use fake MCP readers and a fake analyzer, so they require no tokens or net
 ## Configuration
 
 See [`.env.example`](.env.example). Important safeguards include a timeout around every MCP call,
-an overall run timeout, a LangGraph recursion limit, bounded diff/context input, a maximum findings
-count, and strict structured output.
+an overall run timeout, a LangGraph recursion limit, bounded diff/context input, bounded reviewer
+parallelism, a maximum findings count, and strict structured output.
 
 ## Current scope
 
-This is Milestone 1 of the planned project. Supervisor routing, the other specialist subgraphs,
-the custom analysis MCP server, critic, persisted human approval, posting, evals, and tracing are
-intentionally not included yet.
+The current version includes deterministic routing, parallel correctness/security/tests/performance
+subgraphs, and a deterministic verification gate. A model-based critic, custom analysis MCP server,
+persisted human approval, GitHub posting, evals, and tracing remain future milestones.

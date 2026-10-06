@@ -10,6 +10,13 @@ class Severity(StrEnum):
     CRITICAL = "critical"
 
 
+class FindingCategory(StrEnum):
+    CORRECTNESS = "correctness"
+    SECURITY = "security"
+    TESTS = "tests"
+    PERFORMANCE = "performance"
+
+
 class PullRequestRef(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -59,6 +66,8 @@ class Finding(BaseModel):
 
     file: str = Field(min_length=1)
     line: int = Field(gt=0)
+    category: FindingCategory = FindingCategory.CORRECTNESS
+    reviewer: str = Field(default="correctness", min_length=1, max_length=40)
     severity: Severity
     confidence: float = Field(ge=0, le=1)
     title: str = Field(min_length=1, max_length=120)
@@ -71,5 +80,9 @@ class Finding(BaseModel):
         return value.replace("\\", "/").removeprefix("./")
 
 
-class BugReviewOutput(BaseModel):
+class ReviewOutput(BaseModel):
     findings: list[Finding] = Field(default_factory=list)
+
+
+class BugReviewOutput(ReviewOutput):
+    """Backward-compatible name for the original correctness-review output."""

@@ -1,5 +1,7 @@
 # Review pull requests in another repository
 
+![Reviewer AI current architecture](reviewer-ai-current-architecture.png)
+
 Use two GitHub repositories:
 
 1. **Reviewer repository**: this `reviewer-ai-agent` project, packaged as the
