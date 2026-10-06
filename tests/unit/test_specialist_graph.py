@@ -10,6 +10,7 @@ from reviewer_ai.agents.specialists import (
 from reviewer_ai.domain.models import (
     ChangedFile,
     ChangedLine,
+    CodeEdit,
     Finding,
     FindingCategory,
     PullRequestMetadata,
@@ -17,7 +18,7 @@ from reviewer_ai.domain.models import (
     ReviewOutput,
     Severity,
 )
-from reviewer_ai.domain.state import SpecialistReviewState
+from reviewer_ai.domain.state import CodeFixState, SpecialistReviewState
 from reviewer_ai.graph.workflow import (
     ReviewLimits,
     build_review_graph,
@@ -71,6 +72,17 @@ class FakeReviewer:
         if self.fail:
             raise RuntimeError("provider unavailable")
         return {"findings": self.findings}
+
+
+class FakeCodeFixer:
+    async def ainvoke(self, state: CodeFixState) -> dict[str, list[Finding]]:
+        edit = CodeEdit(
+            file=state.findings[0].file,
+            start_line=state.findings[0].line,
+            end_line=state.findings[0].line,
+            replacement="    validate(token)\n    return decode(token)",
+        )
+        return {"findings": [state.findings[0].model_copy(update={"code_edit": edit})]}
 
 
 def _finding(**updates: object) -> Finding:
@@ -213,6 +225,20 @@ async def test_parent_graph_fails_instead_of_reporting_clean_when_all_reviewers_
             {"pr": PullRequestRef(owner="demo", repo="repo", number=4)},
             config={"max_concurrency": 3},
         )
+
+
+async def test_parent_graph_generates_code_after_verification() -> None:
+    graph = build_review_graph(
+        FakePullRequestReader(),
+        {"correctness": FakeReviewer([_finding()])},
+        ReviewLimits(max_diff_chars=5_000, max_findings=5),
+        code_fixer=FakeCodeFixer(),
+    )
+
+    result = await graph.ainvoke({"pr": PullRequestRef(owner="demo", repo="repo", number=4)})
+
+    assert result["findings"][0].code_edit is not None
+    assert "validate(token)" in result["findings"][0].code_edit.replacement
 
 
 async def test_cached_context_reader_deduplicates_concurrent_reads() -> None:

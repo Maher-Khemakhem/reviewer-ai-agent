@@ -25,5 +25,13 @@ class SpecialistReviewState(BaseModel):
     findings: list[Finding] = Field(default_factory=list)
 
 
+class CodeFixState(BaseModel):
+    metadata: PullRequestMetadata
+    diff: str
+    changed_files: list[ChangedFile]
+    findings: list[Finding]
+    file_contexts: dict[str, str] = Field(default_factory=dict)
+
+
 class BugReviewState(SpecialistReviewState):
     """Backward-compatible state name for the original correctness reviewer."""

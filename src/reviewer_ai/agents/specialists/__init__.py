@@ -5,6 +5,12 @@ from reviewer_ai.agents.specialists.base import (
     SpecialistSpec,
     build_specialist_reviewer,
 )
+from reviewer_ai.agents.specialists.code_fixer import (
+    CodeFixAnalyzer,
+    CodeFixerLimits,
+    GroqCodeFixAnalyzer,
+    build_code_fixer,
+)
 from reviewer_ai.agents.specialists.correctness import SPEC as CORRECTNESS
 from reviewer_ai.agents.specialists.performance import SPEC as PERFORMANCE
 from reviewer_ai.agents.specialists.security import SPEC as SECURITY
@@ -20,9 +26,13 @@ __all__ = [
     "SECURITY",
     "SPECIALISTS",
     "TESTS",
+    "CodeFixAnalyzer",
+    "CodeFixerLimits",
+    "GroqCodeFixAnalyzer",
     "GroqReviewAnalyzer",
     "ReviewAnalyzer",
     "SpecialistReviewerLimits",
     "SpecialistSpec",
+    "build_code_fixer",
     "build_specialist_reviewer",
 ]

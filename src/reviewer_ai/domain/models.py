@@ -1,6 +1,6 @@
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class Severity(StrEnum):
@@ -61,6 +61,26 @@ class ChangedFile(BaseModel):
     added_lines: tuple[ChangedLine, ...] = ()
 
 
+class CodeEdit(BaseModel):
+    """An exact replacement for an inclusive range in an existing source file."""
+
+    file: str = Field(min_length=1)
+    start_line: int = Field(gt=0)
+    end_line: int = Field(gt=0)
+    replacement: str = Field(min_length=1, max_length=8_000)
+
+    @field_validator("file")
+    @classmethod
+    def normalize_path(cls, value: str) -> str:
+        return value.replace("\\", "/").removeprefix("./")
+
+    @model_validator(mode="after")
+    def validate_range(self) -> CodeEdit:
+        if self.end_line < self.start_line:
+            raise ValueError("end_line must be greater than or equal to start_line")
+        return self
+
+
 class Finding(BaseModel):
     """A specific, evidence-backed issue anchored to a changed line."""
 
@@ -73,6 +93,7 @@ class Finding(BaseModel):
     title: str = Field(min_length=1, max_length=120)
     rationale: str = Field(min_length=1, max_length=1200)
     suggested_fix: str = Field(min_length=1, max_length=1200)
+    code_edit: CodeEdit | None = None
 
     @field_validator("file")
     @classmethod
@@ -86,3 +107,12 @@ class ReviewOutput(BaseModel):
 
 class BugReviewOutput(ReviewOutput):
     """Backward-compatible name for the original correctness-review output."""
+
+
+class GeneratedFix(BaseModel):
+    finding_index: int = Field(ge=0)
+    edit: CodeEdit
+
+
+class CodeFixOutput(BaseModel):
+    fixes: list[GeneratedFix] = Field(default_factory=list)

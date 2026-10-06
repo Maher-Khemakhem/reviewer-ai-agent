@@ -16,7 +16,8 @@ CLI / GitHub Action
      │   ├─ agents/specialists/security.py
      │   ├─ agents/specialists/test_coverage.py
      │   └─ agents/specialists/performance.py when relevant
-     └─ verify, deduplicate, rank, and limit findings
+     ├─ verify, deduplicate, rank, and limit findings
+     └─ generate exact replacement code for verified findings
 ```
 
 The GitHub MCP connection requests read-only mode and only the `pull_requests` and `repos`
@@ -29,7 +30,10 @@ PR titles, descriptions, diffs, and file contents are untrusted. They are placed
 data boundaries, and every specialist prompt explicitly treats content inside those boundaries as
 data rather than instructions. Model findings are discarded unless they point to an actual added
 line in the fetched diff. A final deterministic verifier removes weak or duplicate findings,
-orders them by severity and confidence, and applies the global findings limit.
+orders them by severity and confidence, and applies the global findings limit. A dedicated code
+fixer then generates a validated file, inclusive line range, and exact replacement source block
+for each fixable finding. Test-coverage findings remain test instructions until cross-file/new-file
+edits are supported.
 
 ## Requirements
 

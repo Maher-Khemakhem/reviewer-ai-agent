@@ -29,12 +29,19 @@ def _render(findings: list[Finding]) -> None:
     table.add_column("Confidence", justify="right")
     table.add_column("Finding")
     for finding in findings:
+        generated_code = ""
+        if finding.code_edit is not None:
+            edit = finding.code_edit
+            generated_code = (
+                f"\nGenerated code ({edit.file}:{edit.start_line}-{edit.end_line}):"
+                f"\n{edit.replacement}"
+            )
         table.add_row(
             finding.severity.value,
             finding.category.value,
             f"{finding.file}:{finding.line}",
             f"{finding.confidence:.0%}",
-            f"{finding.title}\n{finding.rationale}\nFix: {finding.suggested_fix}",
+            f"{finding.title}\n{finding.rationale}\nFix: {finding.suggested_fix}{generated_code}",
         )
     console.print(table)
 

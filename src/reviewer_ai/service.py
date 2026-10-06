@@ -3,8 +3,11 @@ import logging
 
 from reviewer_ai.agents.specialists import (
     SPECIALISTS,
+    CodeFixerLimits,
+    GroqCodeFixAnalyzer,
     GroqReviewAnalyzer,
     SpecialistReviewerLimits,
+    build_code_fixer,
     build_specialist_reviewer,
 )
 from reviewer_ai.config import Settings
@@ -20,6 +23,10 @@ async def review_pull_request(
     settings: Settings, pr: PullRequestRef, *, github_token: str | None = None
 ) -> list[Finding]:
     analyzer = GroqReviewAnalyzer(
+        api_key=settings.require_groq_api_key(),
+        model=settings.model,
+    )
+    code_analyzer = GroqCodeFixAnalyzer(
         api_key=settings.require_groq_api_key(),
         model=settings.model,
     )
@@ -43,6 +50,15 @@ async def review_pull_request(
             )
             for name, spec in SPECIALISTS.items()
         }
+        code_fixer = build_code_fixer(
+            code_analyzer,
+            context_reader,
+            CodeFixerLimits(
+                max_context_chars=settings.max_context_chars,
+                max_edits=settings.max_code_edits,
+                max_edit_lines=settings.max_code_edit_lines,
+            ),
+        )
         graph = build_review_graph(
             github.pull_requests(),
             reviewers,
@@ -50,6 +66,7 @@ async def review_pull_request(
                 max_diff_chars=settings.max_diff_chars,
                 max_findings=settings.max_findings,
             ),
+            code_fixer=code_fixer,
         )
         result = await asyncio.wait_for(
             graph.ainvoke(

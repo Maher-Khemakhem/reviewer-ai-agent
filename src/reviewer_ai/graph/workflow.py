@@ -7,7 +7,7 @@ from typing import Any
 from langgraph.graph import END, START, StateGraph
 
 from reviewer_ai.domain.models import ChangedFile, Finding, Severity
-from reviewer_ai.domain.state import ReviewState, SpecialistReviewState
+from reviewer_ai.domain.state import CodeFixState, ReviewState, SpecialistReviewState
 from reviewer_ai.github.diff import is_changed_line, parse_changed_files
 from reviewer_ai.mcp.github import PullRequestReader
 
@@ -176,6 +176,8 @@ def build_review_graph(
     pr_reader: PullRequestReader,
     reviewer_or_reviewers: Any,
     limits: ReviewLimits,
+    *,
+    code_fixer: Any | None = None,
 ):
     """Compile the parent graph with routed, parallel specialist subgraphs."""
 
@@ -247,6 +249,27 @@ def build_review_graph(
             )
         }
 
+    async def generate_code(state: ReviewState) -> dict[str, object]:
+        if code_fixer is None or not state.findings:
+            return {}
+        if state.metadata is None:
+            raise RuntimeError("PR metadata was not loaded")
+        result = await code_fixer.ainvoke(
+            CodeFixState(
+                metadata=state.metadata,
+                diff=state.diff,
+                changed_files=state.changed_files,
+                findings=state.findings,
+            )
+        )
+        raw_findings = result.findings if isinstance(result, CodeFixState) else result["findings"]
+        return {
+            "findings": [
+                item if isinstance(item, Finding) else Finding.model_validate(item)
+                for item in raw_findings
+            ]
+        }
+
     builder = StateGraph(ReviewState)
     builder.add_node("fetch_pull_request", fetch_pr)
     builder.add_node("route_reviewers", route_reviewers)
@@ -256,10 +279,16 @@ def build_review_graph(
         review_nodes.append(node_name)
         builder.add_node(node_name, make_review_node(name, reviewer))
     builder.add_node("verify_findings", verify)
+    if code_fixer is not None:
+        builder.add_node("generate_code", generate_code)
     builder.add_edge(START, "fetch_pull_request")
     builder.add_edge("fetch_pull_request", "route_reviewers")
     for node_name in review_nodes:
         builder.add_edge("route_reviewers", node_name)
     builder.add_edge(review_nodes, "verify_findings")
-    builder.add_edge("verify_findings", END)
+    if code_fixer is None:
+        builder.add_edge("verify_findings", END)
+    else:
+        builder.add_edge("verify_findings", "generate_code")
+        builder.add_edge("generate_code", END)
     return builder.compile()
