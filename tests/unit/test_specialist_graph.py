@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from reviewer_ai.agents.specialist import (
+from reviewer_ai.agents.specialists import (
     SPECIALISTS,
     SpecialistReviewerLimits,
     build_specialist_reviewer,

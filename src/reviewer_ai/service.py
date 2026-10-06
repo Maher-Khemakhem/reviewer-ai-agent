@@ -1,7 +1,7 @@
 import asyncio
 import logging
 
-from reviewer_ai.agents.specialist import (
+from reviewer_ai.agents.specialists import (
     SPECIALISTS,
     GroqReviewAnalyzer,
     SpecialistReviewerLimits,

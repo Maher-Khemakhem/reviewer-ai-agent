@@ -1,6 +1,6 @@
 """Compatibility wrapper for the original correctness-reviewer API."""
 
-from reviewer_ai.agents.specialist import (
+from reviewer_ai.agents.specialists import (
     SPECIALISTS,
     GroqReviewAnalyzer,
     ReviewAnalyzer,
