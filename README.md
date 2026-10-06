@@ -27,7 +27,7 @@ line in the fetched diff.
 
 ## Requirements
 
-- Python 3.14.8+
+- Python 3.14+
 - [`uv`](https://docs.astral.sh/uv/)
 - A free [Groq API key](https://console.groq.com/keys)
 - A fine-grained GitHub token with only:
@@ -40,7 +40,7 @@ limits can change; check Groq's current limits before a demo.
 
 ## Setup
 
-On Windows, with Python 3.14.8 already installed, create the virtual environment with:
+On Windows, with Python 3.14 already installed, create the virtual environment with:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\bootstrap.ps1
@@ -48,7 +48,7 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 .\.venv\Scripts\Activate.ps1
 ```
 
-If Python 3.14.8 and `uv` are already installed, the equivalent manual setup is:
+If Python 3.14 and `uv` are already installed, the equivalent manual setup is:
 
 ```powershell
 python -m venv .venv

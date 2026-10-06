@@ -43,7 +43,7 @@ docker run --rm `
   -v reviewer-webhook-data:/data `
   -w /workspace `
   -p 127.0.0.1:8080:8080 `
-  python:3.14.8-slim `
+  python:3.14-slim `
   sh -lc "python -m venv /tmp/reviewer-venv &&
     /tmp/reviewer-venv/bin/pip install --quiet -e . &&
     /tmp/reviewer-venv/bin/python -m reviewer_ai.webhook"

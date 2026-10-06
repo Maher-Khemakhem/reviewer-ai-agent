@@ -11,20 +11,20 @@ $LauncherCommand = Get-Command py -ErrorAction SilentlyContinue
 
 if ($PythonCommand) {
     $Version = & $PythonCommand.Source -c "import platform; print(platform.python_version())"
-    if ($Version -ne "3.14.8") {
-        throw "Expected Python 3.14.8, but 'python' resolves to $Version."
+    if ([version]$Version -lt [version]"3.14") {
+        throw "Expected Python 3.14 or newer, but 'python' resolves to $Version."
     }
     & $PythonCommand.Source -m venv $VirtualEnvironment
 }
 elseif ($LauncherCommand) {
     $Version = & $LauncherCommand.Source -3.14 -c "import platform; print(platform.python_version())"
-    if ($Version -ne "3.14.8") {
-        throw "Expected Python 3.14.8, but the Python launcher resolves 3.14 to $Version."
+    if ([version]$Version -lt [version]"3.14") {
+        throw "Expected Python 3.14 or newer, but the Python launcher resolves 3.14 to $Version."
     }
     & $LauncherCommand.Source -3.14 -m venv $VirtualEnvironment
 }
 else {
-    throw "Python was not found on PATH. Restart the terminal after installing Python 3.14.8."
+    throw "Python was not found on PATH. Restart the terminal after installing Python 3.14."
 }
 
 $EnvironmentFile = Join-Path $ProjectRoot ".env"
