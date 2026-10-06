@@ -8,10 +8,14 @@ from rich.table import Table
 
 from reviewer_ai.config import get_settings
 from reviewer_ai.domain.models import Finding, PullRequestRef
-from reviewer_ai.service import review_pull_request
 
 app = typer.Typer(no_args_is_help=True, help="Precision-first AI pull request reviewer.")
 console = Console()
+
+
+@app.callback()
+def main() -> None:
+    """Run Reviewer AI commands."""
 
 
 def _render(findings: list[Finding]) -> None:
@@ -43,6 +47,9 @@ def review(
     ] = False,
 ) -> None:
     """Review one GitHub pull request without posting comments."""
+
+    # Keep heavyweight provider imports out of root help and command discovery.
+    from reviewer_ai.service import review_pull_request
 
     try:
         pr = PullRequestRef.parse(repository, pr_number)
