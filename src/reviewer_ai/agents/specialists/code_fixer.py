@@ -170,7 +170,7 @@ def _attach_valid_fixes(
     options: CodeFixerOptions,
     registry: SyntaxCheckerRegistry,
 ) -> list[Finding]:
-    findings = list(state.findings)
+    findings = [finding.model_copy(update={"code_edit": None}) for finding in state.findings]
     seen: set[int] = set()
     for proposal in proposals:
         index = proposal.finding_index

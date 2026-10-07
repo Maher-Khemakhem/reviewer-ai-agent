@@ -228,3 +228,23 @@ async def test_code_fixer_can_disable_parser_validation() -> None:
     attached = result["findings"][0].code_edit
     assert attached is not None
     assert attached.validation == CodeEditValidation.DISABLED
+
+
+async def test_code_fixer_clears_preexisting_unvalidated_test_edit() -> None:
+    unvalidated = CodeEdit(
+        file="src/auth.py",
+        start_line=2,
+        end_line=2,
+        replacement="    return unsafe_model_edit(token)",
+    )
+    finding = _finding(FindingCategory.TESTS).model_copy(update={"code_edit": unvalidated})
+    analyzer = FakeCodeAnalyzer(CodeFixOutput())
+    graph = build_code_fixer(
+        analyzer,
+        FakeContextReader(),
+        CodeFixerLimits(max_context_chars=2_000, max_edits=3, max_edit_lines=20),
+    )
+
+    result = await graph.ainvoke(_state([finding]))
+
+    assert result["findings"][0].code_edit is None

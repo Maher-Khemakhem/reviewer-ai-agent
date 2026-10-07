@@ -129,6 +129,9 @@ in-memory copy of the complete file and reruns the registered deterministic synt
 application never applies or commits the edit to the repository. See
 [code-edit validation](docs/code-edit-validation.md).
 
+Edits embedded directly in a specialist model response are discarded. Only the dedicated
+code-fixer subgraph can attach a final `code_edit`.
+
 The `validation` field is:
 
 - `passed` when the edited file passes its registered parser;

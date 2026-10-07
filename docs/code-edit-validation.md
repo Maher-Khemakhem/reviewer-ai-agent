@@ -3,6 +3,10 @@
 The code fixer proposes inclusive line-range replacements. The application
 never writes these edits to the checkout or pull-request branch.
 
+Specialist model responses are not trusted to supply edits. Any `code_edit`
+included in a specialist finding is cleared before verification. Only proposals
+created by the dedicated code-fixer subgraph can appear in the final output.
+
 When `REVIEWER_VALIDATE_CODE_EDITS=true` (the default), the code-fixer subgraph:
 
 1. validates the finding index, file path, inclusive range, and maximum size;

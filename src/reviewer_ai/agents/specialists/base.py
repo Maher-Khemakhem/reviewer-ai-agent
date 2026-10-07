@@ -102,6 +102,7 @@ def validate_model_findings(
         finding = raw_finding.model_copy(
             update={
                 "category": spec.category,
+                "code_edit": None,
                 "reviewer": spec.name,
                 "source": FindingSource.MODEL,
             }
