@@ -39,7 +39,7 @@ def process_delivery(
         return HTTPStatus.OK, {"status": "ignored event"}
     try:
         payload: Any = json.loads(body)
-    except (ValueError, UnicodeDecodeError):
+    except ValueError, UnicodeDecodeError:
         return HTTPStatus.BAD_REQUEST, {"status": "invalid JSON"}
     if not isinstance(payload, dict):
         return HTTPStatus.BAD_REQUEST, {"status": "invalid payload"}
@@ -58,7 +58,11 @@ def process_delivery(
         return HTTPStatus.FORBIDDEN, {"status": "repository not allowed"}
     if isinstance(pr_number, bool) or not isinstance(pr_number, int) or pr_number < 1:
         return HTTPStatus.BAD_REQUEST, {"status": "invalid pull request number"}
-    if isinstance(installation_id, bool) or not isinstance(installation_id, int) or installation_id < 1:
+    if (
+        isinstance(installation_id, bool)
+        or not isinstance(installation_id, int)
+        or installation_id < 1
+    ):
         return HTTPStatus.BAD_REQUEST, {"status": "invalid installation"}
     if not queue.enqueue(delivery_id, repository, pr_number, installation_id):
         return HTTPStatus.OK, {"status": "duplicate"}

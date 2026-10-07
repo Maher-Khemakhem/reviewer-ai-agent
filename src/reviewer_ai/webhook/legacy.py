@@ -121,11 +121,11 @@ class ReviewQueue:
                     received_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )"""
             )
-            columns = {
-                row[1] for row in self._connection.execute("PRAGMA table_info(deliveries)")
-            }
+            columns = {row[1] for row in self._connection.execute("PRAGMA table_info(deliveries)")}
             if "installation_id" not in columns:
-                self._connection.execute("ALTER TABLE deliveries ADD COLUMN installation_id INTEGER")
+                self._connection.execute(
+                    "ALTER TABLE deliveries ADD COLUMN installation_id INTEGER"
+                )
                 self._connection.execute(
                     """UPDATE deliveries SET status = 'failed'
                     WHERE installation_id IS NULL AND status IN ('pending', 'running')"""
@@ -155,7 +155,8 @@ class ReviewQueue:
                 if existing[0] != "failed":
                     return False
                 self._connection.execute(
-                    """UPDATE deliveries SET status = 'pending', installation_id = ?, result_json = NULL
+                    """UPDATE deliveries
+                    SET status = 'pending', installation_id = ?, result_json = NULL
                     WHERE delivery_id = ?""",
                     (installation_id, delivery_id),
                 )
@@ -245,7 +246,7 @@ def process_delivery(
         return HTTPStatus.OK, {"status": "ignored event"}
     try:
         payload: Any = json.loads(body)
-    except (ValueError, UnicodeDecodeError):
+    except ValueError, UnicodeDecodeError:
         return HTTPStatus.BAD_REQUEST, {"status": "invalid JSON"}
     if not isinstance(payload, dict):
         return HTTPStatus.BAD_REQUEST, {"status": "invalid payload"}
@@ -264,7 +265,11 @@ def process_delivery(
         return HTTPStatus.FORBIDDEN, {"status": "repository not allowed"}
     if isinstance(pr_number, bool) or not isinstance(pr_number, int) or pr_number < 1:
         return HTTPStatus.BAD_REQUEST, {"status": "invalid pull request number"}
-    if isinstance(installation_id, bool) or not isinstance(installation_id, int) or installation_id < 1:
+    if (
+        isinstance(installation_id, bool)
+        or not isinstance(installation_id, int)
+        or installation_id < 1
+    ):
         return HTTPStatus.BAD_REQUEST, {"status": "invalid installation"}
     if not queue.enqueue(delivery_id, repository, pr_number, installation_id):
         return HTTPStatus.OK, {"status": "duplicate"}
@@ -314,7 +319,9 @@ class WebhookASGI:
             headers[key] = value
         content_type = headers.get(b"content-type", b"").split(b";", 1)[0].strip().lower()
         if content_type != b"application/json":
-            await self._respond(send, HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"status": "expected JSON"})
+            await self._respond(
+                send, HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"status": "expected JSON"}
+            )
             return
 
         body = bytearray()

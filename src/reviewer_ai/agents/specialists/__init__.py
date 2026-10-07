@@ -8,13 +8,20 @@ from reviewer_ai.agents.specialists.base import (
 from reviewer_ai.agents.specialists.code_fixer import (
     CodeFixAnalyzer,
     CodeFixerLimits,
+    CodeFixerOptions,
     GroqCodeFixAnalyzer,
     build_code_fixer,
 )
 from reviewer_ai.agents.specialists.correctness import SPEC as CORRECTNESS
 from reviewer_ai.agents.specialists.performance import SPEC as PERFORMANCE
 from reviewer_ai.agents.specialists.security import SPEC as SECURITY
-from reviewer_ai.agents.specialists.syntax import SPEC as SYNTAX
+from reviewer_ai.agents.specialists.syntax import (
+    SPEC as SYNTAX,
+)
+from reviewer_ai.agents.specialists.syntax import (
+    SyntaxReviewerOptions,
+    build_syntax_reviewer,
+)
 from reviewer_ai.agents.specialists.test_coverage import SPEC as TESTS
 
 SPECIALISTS: dict[str, SpecialistSpec] = {
@@ -30,11 +37,14 @@ __all__ = [
     "TESTS",
     "CodeFixAnalyzer",
     "CodeFixerLimits",
+    "CodeFixerOptions",
     "GroqCodeFixAnalyzer",
     "GroqReviewAnalyzer",
     "ReviewAnalyzer",
     "SpecialistReviewerLimits",
     "SpecialistSpec",
+    "SyntaxReviewerOptions",
     "build_code_fixer",
     "build_specialist_reviewer",
+    "build_syntax_reviewer",
 ]

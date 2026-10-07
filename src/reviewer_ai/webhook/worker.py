@@ -29,9 +29,7 @@ def run_worker() -> None:
             raise ValueError("Queued repository is not allowed")
         token = auth.installation_token(installation_id, repo)
         findings = asyncio.run(
-            review_pull_request(
-                settings, PullRequestRef.parse(repo, pr_number), github_token=token
-            )
+            review_pull_request(settings, PullRequestRef.parse(repo, pr_number), github_token=token)
         )
         result = {
             "repository": repo,

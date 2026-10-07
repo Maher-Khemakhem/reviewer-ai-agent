@@ -1,8 +1,11 @@
-from reviewer_ai.agents.specialists import CodeFixerLimits, build_code_fixer
+import logging
+
+from reviewer_ai.agents.specialists import CodeFixerLimits, CodeFixerOptions, build_code_fixer
 from reviewer_ai.domain.models import (
     ChangedFile,
     ChangedLine,
     CodeEdit,
+    CodeEditValidation,
     CodeFixOutput,
     Finding,
     FindingCategory,
@@ -15,8 +18,11 @@ from reviewer_ai.domain.state import CodeFixState
 
 
 class FakeContextReader:
+    def __init__(self, content: str | None = None) -> None:
+        self.content = content or "def authenticate(token):\n    return decode(token)\n"
+
     async def read(self, pr: PullRequestRef, path: str) -> str:
-        return "def authenticate(token):\n    return decode(token)\n"
+        return self.content
 
 
 class FakeCodeAnalyzer:
@@ -81,7 +87,13 @@ async def test_code_fixer_attaches_exact_replacement_code() -> None:
 
     result = await graph.ainvoke(_state([_finding()]))
 
-    assert result["findings"][0].code_edit == edit
+    attached = result["findings"][0].code_edit
+    assert attached is not None
+    assert attached.file == edit.file
+    assert attached.start_line == edit.start_line
+    assert attached.end_line == edit.end_line
+    assert attached.replacement == edit.replacement
+    assert attached.validation == CodeEditValidation.PASSED
     assert "exact source code only" in analyzer.prompt
     assert "Unvalidated token is decoded" in analyzer.prompt
 
@@ -115,3 +127,104 @@ async def test_code_fixer_rejects_unrelated_and_test_coverage_edits() -> None:
     result = await graph.ainvoke(_state([_finding(), _finding(FindingCategory.TESTS)]))
 
     assert all(finding.code_edit is None for finding in result["findings"])
+
+
+async def test_code_fixer_drops_edit_that_breaks_syntax(caplog) -> None:
+    edit = CodeEdit(
+        file="src/auth.py",
+        start_line=2,
+        end_line=2,
+        replacement="    return decode(token",
+    )
+    analyzer = FakeCodeAnalyzer(CodeFixOutput(fixes=[GeneratedFix(finding_index=0, edit=edit)]))
+    graph = build_code_fixer(
+        analyzer,
+        FakeContextReader(),
+        CodeFixerLimits(max_context_chars=2_000, max_edits=3, max_edit_lines=20),
+    )
+
+    with caplog.at_level(logging.WARNING):
+        result = await graph.ainvoke(_state([_finding()]))
+
+    assert result["findings"][0].code_edit is None
+    assert "Dropped generated edit" in caplog.text
+    assert "Python parsing failed" in caplog.text
+
+
+async def test_code_fixer_drops_out_of_range_edit() -> None:
+    edit = CodeEdit(
+        file="src/auth.py",
+        start_line=2,
+        end_line=3,
+        replacement="    validate(token)\n    return decode(token)",
+    )
+    analyzer = FakeCodeAnalyzer(CodeFixOutput(fixes=[GeneratedFix(finding_index=0, edit=edit)]))
+    graph = build_code_fixer(
+        analyzer,
+        FakeContextReader(),
+        CodeFixerLimits(max_context_chars=2_000, max_edits=3, max_edit_lines=20),
+    )
+
+    result = await graph.ainvoke(_state([_finding()]))
+
+    assert result["findings"][0].code_edit is None
+
+
+async def test_code_fixer_marks_unsupported_language_validation_unavailable() -> None:
+    path = "src/main.zig"
+    source = "const value = broken;\n"
+    finding = _finding().model_copy(update={"file": path, "line": 1})
+    state = CodeFixState(
+        metadata=PullRequestMetadata(
+            ref=PullRequestRef(owner="demo", repo="repo", number=4),
+            title="Fix declaration",
+        ),
+        diff=f"+++ b/{path}\n@@ -0,0 +1 @@\n+{source}",
+        changed_files=[
+            ChangedFile(
+                path=path,
+                added_lines=(ChangedLine(file=path, line=1, content=source.rstrip()),),
+            )
+        ],
+        findings=[finding],
+    )
+    edit = CodeEdit(
+        file=path,
+        start_line=1,
+        end_line=1,
+        replacement="const value = 1;",
+    )
+    analyzer = FakeCodeAnalyzer(CodeFixOutput(fixes=[GeneratedFix(finding_index=0, edit=edit)]))
+    graph = build_code_fixer(
+        analyzer,
+        FakeContextReader(source),
+        CodeFixerLimits(max_context_chars=2_000, max_edits=3, max_edit_lines=20),
+    )
+
+    result = await graph.ainvoke(state)
+
+    attached = result["findings"][0].code_edit
+    assert attached is not None
+    assert attached.validation == CodeEditValidation.UNAVAILABLE
+
+
+async def test_code_fixer_can_disable_parser_validation() -> None:
+    edit = CodeEdit(
+        file="src/auth.py",
+        start_line=2,
+        end_line=2,
+        replacement="    return decode(token",
+    )
+    analyzer = FakeCodeAnalyzer(CodeFixOutput(fixes=[GeneratedFix(finding_index=0, edit=edit)]))
+    graph = build_code_fixer(
+        analyzer,
+        FakeContextReader(),
+        CodeFixerLimits(max_context_chars=2_000, max_edits=3, max_edit_lines=20),
+        options=CodeFixerOptions(validate_edits=False),
+    )
+
+    result = await graph.ainvoke(_state([_finding()]))
+
+    attached = result["findings"][0].code_edit
+    assert attached is not None
+    assert attached.validation == CodeEditValidation.DISABLED

@@ -5,7 +5,7 @@ from typing import Protocol
 from langchain_groq import ChatGroq
 from langgraph.graph import END, START, StateGraph
 
-from reviewer_ai.domain.models import Finding, FindingCategory, ReviewOutput
+from reviewer_ai.domain.models import Finding, FindingCategory, FindingSource, ReviewOutput
 from reviewer_ai.domain.state import SpecialistReviewState
 from reviewer_ai.github.diff import is_changed_line
 from reviewer_ai.mcp.github import FileContextReader
@@ -50,7 +50,7 @@ class SpecialistReviewerLimits:
     max_findings: int
 
 
-def _review_prompt(
+def build_review_prompt(
     state: SpecialistReviewState,
     spec: SpecialistSpec,
     max_findings: int,
@@ -88,18 +88,28 @@ Full new-side file context follows. It may be incomplete:
 """
 
 
-def _validated_findings(
+def validate_model_findings(
     output: ReviewOutput,
     state: SpecialistReviewState,
     spec: SpecialistSpec,
     max_findings: int,
+    *,
+    allowed_paths: set[str] | None = None,
 ) -> list[Finding]:
     accepted: list[Finding] = []
     seen: set[tuple[str, int, str]] = set()
     for raw_finding in output.findings:
-        finding = raw_finding.model_copy(update={"category": spec.category, "reviewer": spec.name})
+        finding = raw_finding.model_copy(
+            update={
+                "category": spec.category,
+                "reviewer": spec.name,
+                "source": FindingSource.MODEL,
+            }
+        )
         key = (finding.file, finding.line, finding.title.casefold())
         if finding.confidence < 0.65 or key in seen:
+            continue
+        if allowed_paths is not None and finding.file not in allowed_paths:
             continue
         if not is_changed_line(state.changed_files, finding.file, finding.line):
             continue
@@ -141,9 +151,9 @@ def build_specialist_reviewer(
         return {"file_contexts": contexts}
 
     async def review(state: SpecialistReviewState) -> dict[str, list[Finding]]:
-        output = await analyzer.analyze(_review_prompt(state, spec, limits.max_findings))
+        output = await analyzer.analyze(build_review_prompt(state, spec, limits.max_findings))
         return {
-            "findings": _validated_findings(output, state, spec, limits.max_findings),
+            "findings": validate_model_findings(output, state, spec, limits.max_findings),
         }
 
     builder = StateGraph(SpecialistReviewState)

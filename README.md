@@ -1,40 +1,148 @@
 # Reviewer AI Agent
 
-A precision-first, multi-agent pull request reviewer built with LangGraph and MCP. It fetches a
-real GitHub pull request, routes the change to relevant specialist subgraphs, verifies their
-combined output, and prints structured, line-anchored findings. It never posts comments.
+Reviewer AI Agent is a read-only, multi-agent pull-request reviewer built with LangGraph,
+GitHub MCP, and Groq. It reads a real GitHub pull request, routes the change to relevant
+specialists, verifies their findings, and optionally generates exact replacement code.
 
-## Multi-agent architecture
+The current `v2` release prints structured JSON in the GitHub Actions log. It does **not**
+comment on the pull request, commit generated code, or modify the target repository.
 
-```text
-CLI / GitHub Action
- └─ parent review graph
-     ├─ fetch PR metadata + diff          [GitHub MCP: pull_request_read]
-     ├─ route relevant specialists
-     ├─ parallel specialist subgraphs
-     │   ├─ language-aware syntax and compilation review
-     │   ├─ agents/specialists/correctness.py
-     │   ├─ agents/specialists/security.py
-     │   ├─ agents/specialists/test_coverage.py
-     │   └─ agents/specialists/performance.py when relevant
-     ├─ verify, deduplicate, rank, and limit findings
-     └─ generate exact replacement code for verified findings
+## How the application works
+
+```mermaid
+flowchart TD
+    PR[Pull request event] --> ACTION[Target repository GitHub workflow]
+    ACTION --> CLI[Reviewer AI composite action and CLI]
+    CLI --> MCP[Read metadata, diff, and files through GitHub MCP]
+    MCP --> PARSE[Parse changed files and added lines]
+    PARSE --> ROUTER[LangGraph reviewer router]
+
+    ROUTER --> CORRECTNESS[Correctness specialist]
+    ROUTER --> SYNTAX[Deterministic syntax checkers and model fallback]
+    ROUTER --> SECURITY[Security specialist]
+    ROUTER --> TESTS[Test-coverage specialist]
+    ROUTER --> PERFORMANCE[Performance specialist]
+
+    CORRECTNESS --> VERIFY[Verify, deduplicate, rank, and limit findings]
+    SYNTAX --> VERIFY
+    SECURITY --> VERIFY
+    TESTS --> VERIFY
+    PERFORMANCE --> VERIFY
+
+    VERIFY --> FIXER[Code-fixer subgraph]
+    FIXER --> JSON[Structured JSON in the Actions log]
 ```
 
-The GitHub MCP connection requests read-only mode and only the `pull_requests` and `repos`
-toolsets. The application then applies a second local allowlist. Each specialist receives only a
-narrow `FileContextReader`; it cannot access PR comments, write tools, or the broader MCP
-connection. Concurrent specialists share a file-context cache, so the same file is retrieved only
-once per run.
+For each run, the application performs these steps:
 
-PR titles, descriptions, diffs, and file contents are untrusted. They are placed in nonce-bearing
-data boundaries, and every specialist prompt explicitly treats content inside those boundaries as
-data rather than instructions. Model findings are discarded unless they point to an actual added
-line in the fetched diff. A final deterministic verifier removes weak or duplicate findings,
-orders them by severity and confidence, and applies the global findings limit. A dedicated code
-fixer then generates a validated file, inclusive line range, and exact replacement source block
-for each fixable finding. Test-coverage findings remain test instructions until cross-file/new-file
-edits are supported.
+1. A pull request is opened, reopened, updated, or marked ready for review in the target
+   repository.
+2. The target workflow starts the `reviewer-ai-agent@v2` composite action.
+3. The CLI connects to GitHub MCP using a read-only token and fetches the PR metadata and
+   unified diff.
+4. The diff parser records every changed file and its new-side added lines.
+5. The LangGraph router selects only the specialists relevant to the changed paths and diff.
+6. Selected specialists run concurrently. They share a cache when loading full file context,
+   so a file is fetched only once per run.
+7. Python, JSON, YAML, and TOML files are checked with deterministic parsers. Other selected
+   source files use the configured Groq model as a syntax fallback.
+8. The remaining specialists ask the configured Groq model for schema-constrained findings.
+9. Local validation rejects weak findings and findings that do not point to an actual added
+   line in the PR.
+10. The parent graph combines, deduplicates, ranks, and limits the verified findings.
+11. The code-fixer subgraph attempts to attach an exact replacement edit to each fixable
+    non-test finding.
+12. The CLI prints the final findings as JSON. GitHub Actions stores that JSON in the workflow
+    log.
+
+One specialist may fail without stopping the other specialists. The run fails when every
+selected specialist fails. Partial failures are written as warnings in the workflow log.
+
+## What each specialist reviews
+
+| Specialist | Responsibility | When it is selected |
+| --- | --- | --- |
+| `correctness` | Concrete runtime and logic defects | Any PR with added lines |
+| `syntax` | Deterministic parsing for Python, JSON, YAML, and TOML; model fallback for other languages | Source-like files, including unfamiliar source extensions |
+| `security` | Concrete exploitable weaknesses with an attacker-controlled path | Code/configuration changes or security-related signals |
+| `tests` | Important changed behavior without a corresponding test | Production source-code changes |
+| `performance` | Concrete regressions such as repeated, blocking, or poorly scaling work | Production code containing performance-related signals |
+
+The default `hybrid` syntax mode uses a real parser whenever the registry supports the file
+extension. Parser findings have confidence `1.0` and `source: "parser"`. Unknown languages
+fall back to the language-aware model reviewer and use `source: "model"`. Set
+`REVIEWER_SYNTAX_MODE` to `parser`, `model`, or `hybrid`; see
+[deterministic syntax checking](docs/syntax-checking.md).
+
+## Finding validation
+
+A model response is not accepted automatically. A finding must:
+
+- use the structured `Finding` schema;
+- have confidence of at least `0.65` when produced by a model; deterministic parser findings
+  use confidence `1.0`;
+- reference a file in the PR diff;
+- point to a new-side line that was added by the PR; and
+- survive duplicate removal and the global findings limit.
+
+Accepted findings are ordered by severity, confidence, file, and line. The default global limit
+is five findings.
+
+An empty result:
+
+```json
+[]
+```
+
+means **no high-confidence finding survived the pipeline**. It does not prove that the code
+compiles, passes tests, or contains no defects.
+
+## Generated code
+
+For a verified, fixable finding, the code fixer can attach a `code_edit`:
+
+```json
+{
+  "file": "src/example.py",
+  "line": 12,
+  "category": "correctness",
+  "reviewer": "correctness",
+  "source": "model",
+  "severity": "high",
+  "confidence": 0.95,
+  "title": "Division by zero for an empty collection",
+  "rationale": "The denominator is zero when the collection is empty.",
+  "suggested_fix": "Handle the empty collection before dividing.",
+  "code_edit": {
+    "file": "src/example.py",
+    "start_line": 12,
+    "end_line": 12,
+    "replacement": "average = sum(values) / len(values) if values else 0",
+    "validation": "passed"
+  }
+}
+```
+
+The edit is an inclusive line range plus exact replacement source code. It is still only a
+proposal in the JSON result. Before returning it, the application applies the edit to an
+in-memory copy of the complete file and reruns the registered deterministic syntax checker. The
+application never applies or commits the edit to the repository. See
+[code-edit validation](docs/code-edit-validation.md).
+
+The `validation` field is:
+
+- `passed` when the edited file passes its registered parser;
+- `unavailable` when the language has no registered parser or the file exceeds the parser safety
+  limit; or
+- `disabled` when `REVIEWER_VALIDATE_CODE_EDITS=false`.
+
+`code_edit` can be `null` when:
+
+- the code fixer does not have enough context to make a safe edit;
+- the proposed edit fails path, line-range, or size validation;
+- applying the replacement produces a deterministic syntax error; or
+- the finding is categorized as `tests`, because test-coverage findings currently produce test
+  instructions rather than cross-file test edits.
 
 ## Requirements
 
@@ -74,20 +182,64 @@ Dependency installation with `uv` is a separate step: `uv sync --dev`.
 
 Fill in `GROQ_API_KEY` and `GITHUB_TOKEN` in `.env`. Never commit that file.
 
-## Review pull requests automatically
+## Automatic GitHub review
 
-This repository is a reusable composite GitHub Action. To review another
-repository, copy the supplied target workflow into that repository and point
-its `uses` value at this reviewer repository's `v1` tag. The target workflow
-detects opened, reopened, updated, and ready pull requests automatically. No
-webhook server or public tunnel is needed.
+There are two repositories:
 
-The workflow is read-only: its findings appear as JSON in the Actions log and
-it does not post comments. See [the GitHub Actions setup and security notes](docs/github-actions.md),
-including the complete two-repository setup, required target-repository secret,
-and private-repository access configuration.
+1. **Reviewer repository**: this project, published as the private reusable action
+   `Maher-Khemakhem/reviewer-ai-agent@v2`.
+2. **Target repository**: the private project whose pull requests should be reviewed.
 
-## Review a pull request
+In the target repository, add this file to
+`.github/workflows/review-pull-request.yml` and merge it into the target repository's default
+branch, normally `main`:
+
+```yaml
+name: Review pull request
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: reviewer-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    if: github.event.action == 'ready_for_review' || github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Review pull request
+        uses: Maher-Khemakhem/reviewer-ai-agent@v2
+        with:
+          repository: ${{ github.repository }}
+          pr-number: ${{ github.event.pull_request.number }}
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.REVIEWER_GITHUB_TOKEN || github.token }}
+```
+
+Configure `GROQ_API_KEY` in the target repository under **Settings -> Secrets and variables ->
+Actions**. `REVIEWER_GITHUB_TOKEN` is optional; when it is absent, the workflow uses GitHub's
+short-lived `github.token`.
+
+Because the reviewer action is private, its repository must allow access from the target
+repository under **Settings -> Actions -> General -> Access**.
+
+The workflow uses `pull_request_target` so secrets are available without executing code from the
+pull-request branch. Keep this security boundary intact: do not check out and execute the PR head
+with the same privileged job.
+
+See [the detailed GitHub Actions setup](docs/github-actions.md) for the two-repository and private
+access configuration.
+
+## Review a pull request locally
 
 ```bash
 uv run reviewer review owner/repository 123
@@ -99,8 +251,7 @@ For machine-readable output:
 uv run reviewer review owner/repository 123 --json
 ```
 
-The command currently reads and reviews only. Human approval and GitHub comment posting arrive in
-Milestone 5.
+The command uses the same read-only graph as the GitHub Action.
 
 ## Quality checks
 
@@ -112,14 +263,42 @@ uv run pytest
 
 Tests use fake MCP readers and a fake analyzer, so they require no tokens or network access.
 
-## Configuration
+## Configuration and safeguards
 
-See [`.env.example`](.env.example). Important safeguards include a timeout around every MCP call,
-an overall run timeout, a LangGraph recursion limit, bounded diff/context input, bounded reviewer
-parallelism, a maximum findings count, and strict structured output.
+See [`.env.example`](.env.example) for configuration. The main controls include:
 
-## Current scope
+| Setting | Purpose | Default |
+| --- | --- | --- |
+| `REVIEWER_MODEL` | Groq model used by reviewers and code fixer | `openai/gpt-oss-120b` |
+| `REVIEWER_TOOL_TIMEOUT_SECONDS` | Timeout for each GitHub MCP call | `30` |
+| `REVIEWER_RUN_TIMEOUT_SECONDS` | Timeout for the complete graph | `120` |
+| `REVIEWER_MAX_CHANGED_FILES` | Maximum files loaded as full context per specialist | `6` |
+| `REVIEWER_MAX_DIFF_CHARS` | Maximum unified-diff characters | `14000` |
+| `REVIEWER_MAX_CONTEXT_CHARS` | Maximum full-file context characters | `10000` |
+| `REVIEWER_MAX_SYNTAX_FILE_CHARS` | Maximum complete file size passed to a deterministic parser | `500000` |
+| `REVIEWER_MAX_FINDINGS` | Maximum final findings | `5` |
+| `REVIEWER_MAX_CODE_EDITS` | Maximum generated code edits | `5` |
+| `REVIEWER_MAX_CODE_EDIT_LINES` | Maximum replaced lines per edit | `40` |
+| `REVIEWER_VALIDATE_CODE_EDITS` | Parse complete files after applying generated edits in memory | `true` |
+| `REVIEWER_MAX_PARALLEL_REVIEWERS` | Maximum concurrent specialist calls | `3` |
+| `REVIEWER_RECURSION_LIMIT` | LangGraph recursion safeguard | `8` |
+| `REVIEWER_SYNTAX_MODE` | Syntax strategy: `hybrid`, `parser`, or `model` | `hybrid` |
 
-The current version includes deterministic routing, parallel correctness/security/tests/performance
-subgraphs, and a deterministic verification gate. A model-based critic, custom analysis MCP server,
-persisted human approval, GitHub posting, evals, and tracing remain future milestones.
+PR titles, descriptions, diffs, and source files are treated as untrusted data. Prompts place
+them inside explicit untrusted-data boundaries. GitHub MCP is configured in read-only mode and
+locally restricted to `pull_request_read` and `get_file_contents`.
+
+## Current limitations
+
+- The action only prints results in its log; it does not post a GitHub review or comment.
+- Generated edits are suggestions and are never applied to the PR branch.
+- Edits for languages without a registered parser remain explicitly `unavailable` for syntax
+  validation.
+- Python, JSON, YAML, and TOML have deterministic syntax detection. Other languages use the
+  model fallback by default, so false negatives remain possible for them.
+- Specialists use model instructions to stay within their responsibilities. A model can still
+  produce an off-topic result, which is then labeled with that specialist's category.
+- Findings must point to added lines, so problems on unchanged lines are intentionally omitted.
+- Large diffs and file contexts are truncated according to the configured limits.
+- Tree-sitter or compiler adapters for additional languages, final critic classification,
+  GitHub posting, persisted human approval, evals, and tracing remain future work.

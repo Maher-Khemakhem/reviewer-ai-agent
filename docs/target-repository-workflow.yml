@@ -21,7 +21,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Review pull request
-        uses: YOUR_GITHUB_OWNER/reviewer-ai-agent@v1
+        uses: YOUR_GITHUB_OWNER/reviewer-ai-agent@v2
         with:
           repository: ${{ github.repository }}
           pr-number: ${{ github.event.pull_request.number }}

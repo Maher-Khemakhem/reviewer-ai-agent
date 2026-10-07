@@ -38,7 +38,9 @@ class ReviewQueue:
                 row["name"] for row in self._connection.execute("PRAGMA table_info(deliveries)")
             }
             if "installation_id" not in columns:
-                self._connection.execute("ALTER TABLE deliveries ADD COLUMN installation_id INTEGER")
+                self._connection.execute(
+                    "ALTER TABLE deliveries ADD COLUMN installation_id INTEGER"
+                )
             if "result_json" not in columns:
                 self._connection.execute("ALTER TABLE deliveries ADD COLUMN result_json TEXT")
             if run_review is not None:

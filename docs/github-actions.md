@@ -19,7 +19,7 @@ Create the `reviewer-ai-agent` GitHub repository, push this project, and create
 a version tag:
 
 ```bash
-git tag -a v1 -m "Reviewer AI v1"
+git tag -a v2 -m "Reviewer AI v2"
 git push origin main --follow-tags
 ```
 
@@ -36,10 +36,10 @@ repository:
 
 ```yaml
 - name: Review pull request
-  uses: YOUR_GITHUB_OWNER/reviewer-ai-agent@v1
+  uses: YOUR_GITHUB_OWNER/reviewer-ai-agent@v2
 ```
 
-For stronger supply-chain pinning, replace `v1` with the full commit SHA after
+For stronger supply-chain pinning, replace `v2` with the full commit SHA after
 the first successful run.
 
 The target workflow starts a review when a pull request is opened, reopened,
@@ -60,6 +60,17 @@ No webhook endpoint, public tunnel, GitHub App, queue, or always-on machine is
 required. Findings are printed as JSON in the target repository's **Review
 pull request** workflow log. This version remains read-only and does not post
 a PR comment or submit a GitHub review.
+
+Syntax checking defaults to `REVIEWER_SYNTAX_MODE=hybrid`: Python, JSON, YAML,
+and TOML use deterministic parsers, while other source languages use the model
+fallback. See [syntax-checking.md](syntax-checking.md) for the modes and output
+provenance.
+
+Generated edits are validated by applying them to an in-memory copy and rerunning
+the registered parser. Set `REVIEWER_VALIDATE_CODE_EDITS=false` only when the
+target workflow explicitly accepts unvalidated generated edits; repository code
+is still never modified or executed. See
+[code-edit-validation.md](code-edit-validation.md).
 
 ## Security model
 

@@ -26,11 +26,14 @@ class Settings(BaseSettings):
     max_changed_files: int = Field(default=6, ge=1, le=20)
     max_diff_chars: int = Field(default=14_000, ge=1_000, le=100_000)
     max_context_chars: int = Field(default=10_000, ge=1_000, le=100_000)
+    max_syntax_file_chars: int = Field(default=500_000, ge=1_000, le=5_000_000)
     max_findings: int = Field(default=5, ge=1, le=20)
     max_code_edits: int = Field(default=5, ge=1, le=20)
     max_code_edit_lines: int = Field(default=40, ge=1, le=200)
     max_parallel_reviewers: int = Field(default=3, ge=1, le=4)
     recursion_limit: int = Field(default=8, ge=2, le=50)
+    syntax_mode: Literal["hybrid", "parser", "model"] = "hybrid"
+    validate_code_edits: bool = True
 
     def require_groq_api_key(self) -> str:
         if self.groq_api_key is None:

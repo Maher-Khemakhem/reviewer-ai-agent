@@ -52,9 +52,7 @@ class WebhookASGI:
             headers[key] = value.decode("latin-1")
         content_type = headers.get("content-type", "").split(";", 1)[0].strip().lower()
         if content_type != "application/json":
-            await self._reply(
-                send, HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"status": "expected JSON"}
-            )
+            await self._reply(send, HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"status": "expected JSON"})
             return
         body = bytearray()
         try:

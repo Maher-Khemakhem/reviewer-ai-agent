@@ -4,11 +4,14 @@ import logging
 from reviewer_ai.agents.specialists import (
     SPECIALISTS,
     CodeFixerLimits,
+    CodeFixerOptions,
     GroqCodeFixAnalyzer,
     GroqReviewAnalyzer,
     SpecialistReviewerLimits,
+    SyntaxReviewerOptions,
     build_code_fixer,
     build_specialist_reviewer,
+    build_syntax_reviewer,
 )
 from reviewer_ai.config import Settings
 from reviewer_ai.domain.models import Finding, PullRequestRef
@@ -41,15 +44,25 @@ async def review_pull_request(
             max_context_chars=settings.max_context_chars,
             max_findings=settings.max_findings,
         )
-        reviewers = {
-            name: build_specialist_reviewer(
-                analyzer,
-                context_reader,
-                reviewer_limits,
-                spec,
-            )
-            for name, spec in SPECIALISTS.items()
-        }
+        reviewers = {}
+        for name, spec in SPECIALISTS.items():
+            if name == "syntax":
+                reviewers[name] = build_syntax_reviewer(
+                    analyzer,
+                    context_reader,
+                    reviewer_limits,
+                    options=SyntaxReviewerOptions(
+                        mode=settings.syntax_mode,
+                        max_file_chars=settings.max_syntax_file_chars,
+                    ),
+                )
+            else:
+                reviewers[name] = build_specialist_reviewer(
+                    analyzer,
+                    context_reader,
+                    reviewer_limits,
+                    spec,
+                )
         code_fixer = build_code_fixer(
             code_analyzer,
             context_reader,
@@ -57,6 +70,10 @@ async def review_pull_request(
                 max_context_chars=settings.max_context_chars,
                 max_edits=settings.max_code_edits,
                 max_edit_lines=settings.max_code_edit_lines,
+            ),
+            options=CodeFixerOptions(
+                validate_edits=settings.validate_code_edits,
+                max_file_chars=settings.max_syntax_file_chars,
             ),
         )
         graph = build_review_graph(
