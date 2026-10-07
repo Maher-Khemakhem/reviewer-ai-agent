@@ -12,6 +12,7 @@ class Severity(StrEnum):
 
 class FindingCategory(StrEnum):
     CORRECTNESS = "correctness"
+    SYNTAX = "syntax"
     SECURITY = "security"
     TESTS = "tests"
     PERFORMANCE = "performance"

@@ -12,6 +12,7 @@ CLI / GitHub Action
      ├─ fetch PR metadata + diff          [GitHub MCP: pull_request_read]
      ├─ route relevant specialists
      ├─ parallel specialist subgraphs
+     │   ├─ language-aware syntax and compilation review
      │   ├─ agents/specialists/correctness.py
      │   ├─ agents/specialists/security.py
      │   ├─ agents/specialists/test_coverage.py

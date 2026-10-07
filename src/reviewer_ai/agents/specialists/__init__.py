@@ -14,10 +14,11 @@ from reviewer_ai.agents.specialists.code_fixer import (
 from reviewer_ai.agents.specialists.correctness import SPEC as CORRECTNESS
 from reviewer_ai.agents.specialists.performance import SPEC as PERFORMANCE
 from reviewer_ai.agents.specialists.security import SPEC as SECURITY
+from reviewer_ai.agents.specialists.syntax import SPEC as SYNTAX
 from reviewer_ai.agents.specialists.test_coverage import SPEC as TESTS
 
 SPECIALISTS: dict[str, SpecialistSpec] = {
-    spec.name: spec for spec in (CORRECTNESS, SECURITY, TESTS, PERFORMANCE)
+    spec.name: spec for spec in (CORRECTNESS, SYNTAX, SECURITY, TESTS, PERFORMANCE)
 }
 
 __all__ = [
@@ -25,6 +26,7 @@ __all__ = [
     "PERFORMANCE",
     "SECURITY",
     "SPECIALISTS",
+    "SYNTAX",
     "TESTS",
     "CodeFixAnalyzer",
     "CodeFixerLimits",

@@ -41,6 +41,20 @@ _CODE_SUFFIXES = {
     ".tsx",
 }
 _CONFIG_SUFFIXES = {".json", ".toml", ".yaml", ".yml"}
+_NON_SOURCE_SUFFIXES = {
+    ".gif",
+    ".ico",
+    ".jpeg",
+    ".jpg",
+    ".lock",
+    ".md",
+    ".pdf",
+    ".png",
+    ".rst",
+    ".svg",
+    ".txt",
+    ".webp",
+}
 _SECURITY_SIGNALS = {
     "auth",
     "cookie",
@@ -117,8 +131,16 @@ def select_reviewers(
         for path in reviewable_paths
         if PurePosixPath(path).suffix in _CODE_SUFFIXES and not _is_test_path(path)
     ]
+    syntax_reviewable_paths = [
+        path
+        for path in paths
+        if PurePosixPath(path).suffix not in _NON_SOURCE_SUFFIXES
+        and PurePosixPath(path).name not in {"license", "notice"}
+    ]
     searchable = f"{' '.join(paths)}\n{diff}".casefold()
 
+    if "syntax" in available and syntax_reviewable_paths:
+        selected.append("syntax")
     if "security" in available and (
         reviewable_paths or any(signal in searchable for signal in _SECURITY_SIGNALS)
     ):
@@ -136,7 +158,13 @@ def select_reviewers(
     return selected
 
 
-_KNOWN_REVIEWERS = {"correctness", "security", "tests", "performance"}
+_KNOWN_REVIEWERS = {
+    "correctness",
+    "security",
+    "syntax",
+    "tests",
+    "performance",
+}
 
 
 def verify_findings(
