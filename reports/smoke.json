@@ -1,0 +1,109 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-10-08T14:19:28.039210Z",
+  "mode": "real",
+  "dataset": "evals\\cases.json",
+  "model": "openai/gpt-oss-120b",
+  "totals": {
+    "true_positives": 1,
+    "false_positives": 1,
+    "false_negatives": 0,
+    "precision": 0.5,
+    "recall": 1.0,
+    "cases": 1,
+    "clean_cases": 0,
+    "clean_cases_with_findings": 0,
+    "clean_case_false_positive_rate": 0.0,
+    "total_latency_seconds": 3.6107368000084534,
+    "average_latency_seconds": 3.6107368000084534
+  },
+  "per_specialist": {
+    "correctness": {
+      "true_positives": 1,
+      "false_positives": 1,
+      "false_negatives": 0,
+      "precision": 0.5,
+      "recall": 1.0
+    },
+    "syntax": {
+      "true_positives": 0,
+      "false_positives": 0,
+      "false_negatives": 0,
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "security": {
+      "true_positives": 0,
+      "false_positives": 0,
+      "false_negatives": 0,
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "tests": {
+      "true_positives": 0,
+      "false_positives": 0,
+      "false_negatives": 0,
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "performance": {
+      "true_positives": 0,
+      "false_positives": 0,
+      "false_negatives": 0,
+      "precision": 1.0,
+      "recall": 1.0
+    }
+  },
+  "usage": {
+    "estimated_input_tokens": 1234,
+    "estimated_output_tokens": 308,
+    "estimated_cost_usd": 0.0,
+    "model_calls": 3
+  },
+  "cases": [
+    {
+      "id": "correctness-empty-average",
+      "known_clean": false,
+      "tags": [],
+      "latency_seconds": 3.6107368000084534,
+      "expected_count": 1,
+      "predicted_count": 2,
+      "metrics": {
+        "true_positives": 1,
+        "false_positives": 1,
+        "false_negatives": 0,
+        "precision": 0.5,
+        "recall": 1.0
+      },
+      "predictions": [
+        {
+          "file": "src/stats.py",
+          "line": 2,
+          "category": "correctness",
+          "reviewer": "correctness",
+          "source": "model",
+          "severity": "high",
+          "confidence": 0.96,
+          "title": "ZeroDivisionError when values list is empty",
+          "rationale": "Calling average with an empty list makes len(values) zero, causing division by zero and raising a ZeroDivisionError at runtime.",
+          "suggested_fix": "Add a guard for empty input, e.g., if not values: return 0 or raise ValueError.",
+          "code_edit": null
+        },
+        {
+          "file": "src/stats.py",
+          "line": 2,
+          "category": "correctness",
+          "reviewer": "tests",
+          "source": "model",
+          "severity": "high",
+          "confidence": 0.93,
+          "title": "Missing test for empty input causing ZeroDivisionError",
+          "rationale": "The new average implementation divides by len(values). When values is empty, len=0 leading to a ZeroDivisionError. No test currently verifies this behavior, so the regression is untested.",
+          "suggested_fix": "Add a unit test that calls average([]) and asserts that it raises ZeroDivisionError (or asserts the intended handling of empty input).",
+          "code_edit": null
+        }
+      ],
+      "error": null
+    }
+  ]
+}

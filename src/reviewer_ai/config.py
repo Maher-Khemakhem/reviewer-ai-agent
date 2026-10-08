@@ -37,6 +37,8 @@ class Settings(BaseSettings):
     syntax_mode: Literal["hybrid", "parser", "model"] = "hybrid"
     validate_code_edits: bool = True
     post_comments: bool = False
+    eval_input_cost_per_million: float = Field(default=0, ge=0)
+    eval_output_cost_per_million: float = Field(default=0, ge=0)
 
     def require_groq_api_key(self) -> str:
         if self.groq_api_key is None:

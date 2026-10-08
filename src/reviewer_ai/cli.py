@@ -1,6 +1,7 @@
 import asyncio
 import json
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Annotated
 
 import typer
@@ -9,6 +10,7 @@ from rich.table import Table
 
 from reviewer_ai.config import Settings, get_settings
 from reviewer_ai.domain.models import Finding, PullRequestRef
+from reviewer_ai.evaluation.models import EvalComparison, EvalReport
 
 app = typer.Typer(no_args_is_help=True, help="Precision-first AI pull request reviewer.")
 console = Console()
@@ -82,6 +84,59 @@ def _render(findings: list[Finding]) -> None:
     console.print(table)
 
 
+def _render_eval_report(report: EvalReport) -> None:
+    totals = report.totals
+    summary = Table(title=f"Evaluation: {report.dataset} ({report.mode})")
+    summary.add_column("Cases", justify="right")
+    summary.add_column("Precision", justify="right")
+    summary.add_column("Recall", justify="right")
+    summary.add_column("Clean FP rate", justify="right")
+    summary.add_column("Avg latency", justify="right")
+    summary.add_column("Est. cost", justify="right")
+    summary.add_row(
+        str(totals.cases),
+        f"{totals.precision:.1%}",
+        f"{totals.recall:.1%}",
+        f"{totals.clean_case_false_positive_rate:.1%}",
+        f"{totals.average_latency_seconds:.3f}s",
+        f"${report.usage.estimated_cost_usd:.6f}",
+    )
+    console.print(summary)
+
+    specialists = Table(title="Per-specialist metrics")
+    specialists.add_column("Specialist")
+    specialists.add_column("TP", justify="right")
+    specialists.add_column("FP", justify="right")
+    specialists.add_column("FN", justify="right")
+    specialists.add_column("Precision", justify="right")
+    specialists.add_column("Recall", justify="right")
+    for category, metrics in report.per_specialist.items():
+        specialists.add_row(
+            category.value,
+            str(metrics.true_positives),
+            str(metrics.false_positives),
+            str(metrics.false_negatives),
+            f"{metrics.precision:.1%}",
+            f"{metrics.recall:.1%}",
+        )
+    console.print(specialists)
+
+
+def _render_comparison(comparison: EvalComparison) -> None:
+    table = Table(title="Comparison with baseline")
+    table.add_column("Metric")
+    table.add_column("Delta", justify="right")
+    table.add_row("Precision", f"{comparison.delta.precision:+.1%}")
+    table.add_row("Recall", f"{comparison.delta.recall:+.1%}")
+    table.add_row(
+        "Clean false-positive rate",
+        f"{comparison.delta.clean_case_false_positive_rate:+.1%}",
+    )
+    table.add_row("Average latency", f"{comparison.delta.average_latency_seconds:+.3f}s")
+    table.add_row("Estimated cost", f"${comparison.delta.estimated_cost_usd:+.6f}")
+    console.print(table)
+
+
 @app.command()
 def review(
     repository: Annotated[str, typer.Argument(help="GitHub repository as owner/repo")],
@@ -107,6 +162,62 @@ def review(
         )
     else:
         _render(result.findings)
+
+
+@app.command("eval")
+def evaluate(
+    dataset: Annotated[
+        Path,
+        typer.Option("--dataset", help="JSON evaluation dataset."),
+    ] = Path("evals/cases.json"),
+    output: Annotated[
+        Path,
+        typer.Option("--output", help="Destination for the JSON report."),
+    ] = Path("eval-report.json"),
+    fake: Annotated[
+        bool,
+        typer.Option("--fake", help="Use deterministic offline analyzers."),
+    ] = False,
+    compare: Annotated[
+        Path | None,
+        typer.Option("--compare", help="Previous JSON report to compare."),
+    ] = None,
+    limit: Annotated[
+        int | None,
+        typer.Option("--limit", min=1, help="Evaluate only the first N cases."),
+    ] = None,
+) -> None:
+    """Evaluate reviewer quality against a labeled pull-request dataset."""
+
+    from reviewer_ai.evaluation.runner import (
+        compare_reports,
+        load_dataset,
+        load_report,
+        run_evaluation,
+        write_report,
+    )
+
+    try:
+        loaded_dataset = load_dataset(dataset)
+        report = asyncio.run(
+            run_evaluation(
+                loaded_dataset,
+                get_settings(),
+                fake=fake,
+                dataset_name=str(dataset),
+                limit=limit,
+            )
+        )
+        write_report(output, report)
+        comparison = compare_reports(report, load_report(compare)) if compare else None
+    except (OSError, ValueError, RuntimeError, TimeoutError) as exc:
+        console.print(f"[red]Evaluation failed:[/red] {exc}", stderr=True)
+        raise typer.Exit(code=1) from exc
+
+    _render_eval_report(report)
+    if comparison is not None:
+        _render_comparison(comparison)
+    console.print(f"JSON report: {output}")
 
 
 if __name__ == "__main__":

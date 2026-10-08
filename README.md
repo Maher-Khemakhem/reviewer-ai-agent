@@ -39,7 +39,8 @@ For each run, the application performs these steps:
 
 1. A pull request is opened, reopened, updated, or marked ready for review in the target
    repository.
-2. The target workflow starts the `reviewer-ai-agent@v2` composite action.
+2. The target workflow starts the configured reviewer action revision (`@main` during
+   development or a version tag such as `@v4` for a stable release).
 3. The CLI connects to GitHub MCP using a read-only token and fetches the PR metadata and
    unified diff.
 4. The diff parser records every changed file and its new-side added lines.
@@ -160,10 +161,10 @@ The `validation` field is:
 - Python 3.14+
 - [`uv`](https://docs.astral.sh/uv/)
 - A free [Groq API key](https://console.groq.com/keys)
-- A fine-grained GitHub token with only:
+- A fine-grained GitHub token used only for reading the target repository:
   - Contents: read
   - Pull requests: read
-- When PR posting is enabled, a separate token with Pull requests: write
+- When PR posting is enabled, GitHub's short-lived workflow token with Pull requests: write
 
 The default model is `openai/gpt-oss-120b` through Groq's free API plan. Provider, model, token
 budgets, context limits, and timeouts are configuration rather than hard-coded behavior. Free-tier
@@ -198,9 +199,38 @@ Fill in `GROQ_API_KEY` and `GITHUB_TOKEN` in `.env`. Never commit that file.
 
 There are two repositories:
 
-1. **Reviewer repository**: this project, published as the private reusable action
-   `Maher-Khemakhem/reviewer-ai-agent@v4`.
+1. **Reviewer repository**: this project, published as the private reusable action. Use
+   `Maher-Khemakhem/reviewer-ai-agent@main` while developing, then switch to a release tag such
+   as `@v4` or a full commit SHA.
 2. **Target repository**: the private project whose pull requests should be reviewed.
+
+### 1. Create the read-only reviewer token
+
+Create this token from the GitHub account that can read the **target repository**:
+
+1. Open your GitHub profile picture -> **Settings -> Developer settings**.
+2. Select **Personal access tokens -> Fine-grained tokens -> Generate new token**.
+3. Set the resource owner to the user or organization that owns the target repository.
+4. Under repository access, select only the target repository.
+5. Grant only these repository permissions:
+   - **Contents: Read-only**
+   - **Pull requests: Read-only**
+6. Generate the token and copy it immediately. Do not put it in this repository or workflow
+   file.
+
+In the **target repository**, open **Settings -> Secrets and variables -> Actions -> New
+repository secret**. Create this secret:
+
+| Secret name | Value | Used for |
+| --- | --- | --- |
+| `REVIEWER_GITHUB_TOKEN` | The fine-grained token created above | Read-only GitHub MCP access |
+| `GROQ_API_KEY` | Your Groq API key | Model requests |
+
+You do not create `REVIEWER_POST_TOKEN` manually in this setup. The workflow assigns GitHub's
+temporary `${{ github.token }}` to that environment variable for posting comments. This keeps
+the read-only MCP credential separate from the write-capable posting credential.
+
+### 2. Add the target workflow
 
 In the target repository, add this file to
 `.github/workflows/review-pull-request.yml` and merge it into the target repository's default
@@ -228,7 +258,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Review pull request
-        uses: Maher-Khemakhem/reviewer-ai-agent@v4
+        uses: Maher-Khemakhem/reviewer-ai-agent@main
         with:
           repository: ${{ github.repository }}
           pr-number: ${{ github.event.pull_request.number }}
@@ -239,13 +269,20 @@ jobs:
           REVIEWER_POST_TOKEN: ${{ github.token }}
 ```
 
-Configure `GROQ_API_KEY` and a read-only `REVIEWER_GITHUB_TOKEN` in the target repository under
-**Settings -> Secrets and variables -> Actions**. In the posting example, GitHub's short-lived
-`github.token` is passed separately as `REVIEWER_POST_TOKEN` and receives Pull requests: write.
-The MCP reader never receives that write-capable token.
+The permissions block gives the temporary `${{ github.token }}` permission to post the review.
+The read-only `REVIEWER_GITHUB_TOKEN` is passed only to MCP; do not replace it with
+`${{ github.token }}` or add an `|| github.token` fallback when posting is enabled.
+
+Use `@main` only while actively testing reviewer changes because every push changes what the
+target repository runs. After creating the `v4` tag, change the action reference to `@v4`. For
+the strongest reproducibility, use the full release commit SHA.
+
+### 3. Allow access to the private action
 
 Because the reviewer action is private, its repository must allow access from the target
 repository under **Settings -> Actions -> General -> Access**.
+
+### 4. Preserve the privileged-workflow boundary
 
 The workflow uses `pull_request_target` so secrets are available without executing code from the
 pull-request branch. Keep this security boundary intact: do not check out and execute the PR head
@@ -279,6 +316,27 @@ uv run pytest
 
 Tests use fake MCP readers and a fake analyzer, so they require no tokens or network access.
 
+## Evaluate reviewer quality
+
+The repository includes 30 labeled PR fixtures covering correctness, security, syntax, tests,
+performance, known-clean changes, and prompt injection. Validate the evaluation pipeline offline:
+
+```bash
+uv run reviewer eval --fake
+```
+
+Run the configured Groq model against the same in-memory cases:
+
+```bash
+uv run reviewer eval --output reports/current.json
+```
+
+Both modes print precision, recall, clean-case false-positive rate, per-specialist results,
+latency, and estimated cost, then write a JSON report. Compare a candidate run with an earlier
+report using `--compare reports/baseline.json`. Fake mode validates the harness and production
+graph plumbing; it does not measure model quality. See the
+[evaluation harness documentation](docs/evaluation.md).
+
 ## Configuration and safeguards
 
 See [`.env.example`](.env.example) for configuration. The main controls include:
@@ -299,6 +357,8 @@ See [`.env.example`](.env.example) for configuration. The main controls include:
 | `REVIEWER_POST_COMMENTS` | Post an idempotent, non-blocking GitHub PR review | `false` |
 | `REVIEWER_POST_TOKEN` | Separate token used only for posting PR reviews | unset |
 | `REVIEWER_GITHUB_API_URL` | REST API base URL used for opt-in posting | `https://api.github.com` |
+| `REVIEWER_EVAL_INPUT_COST_PER_MILLION` | Input price used for evaluation cost estimates | `0` |
+| `REVIEWER_EVAL_OUTPUT_COST_PER_MILLION` | Output price used for evaluation cost estimates | `0` |
 | `REVIEWER_MAX_PARALLEL_REVIEWERS` | Maximum concurrent specialist calls | `3` |
 | `REVIEWER_RECURSION_LIMIT` | LangGraph recursion safeguard | `8` |
 | `REVIEWER_SYNTAX_MODE` | Syntax strategy: `hybrid`, `parser`, or `model` | `hybrid` |
@@ -322,5 +382,7 @@ locally restricted to `pull_request_read` and `get_file_contents`.
   misclassification, but other off-topic classifications are still possible.
 - Findings must point to added lines, so problems on unchanged lines are intentionally omitted.
 - Large diffs and file contexts are truncated according to the configured limits.
+- The initial evaluation dataset is hand-curated and should be expanded with confirmed
+  real-world false positives and false negatives.
 - Tree-sitter or compiler adapters for additional languages, general critic classification,
-  persisted human approval, evals, and tracing remain future work.
+  persisted human approval, and tracing remain future work.
