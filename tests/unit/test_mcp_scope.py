@@ -4,7 +4,9 @@ from typing import Any, cast
 import pytest
 from langchain_core.tools import BaseTool, tool
 
-from reviewer_ai.mcp.github import _as_text, select_tools
+from reviewer_ai.domain.models import PullRequestRef
+from reviewer_ai.mcp import github
+from reviewer_ai.mcp.github import MCPPullRequestReader, _as_text, select_tools
 
 DIFF = """diff --git a/app.py b/app.py
 --- a/app.py
@@ -23,6 +25,14 @@ class TextContent:
 @dataclass
 class ToolResult:
     content: list[Any]
+
+
+class FakePullRequestTool:
+    def __init__(self, result: str) -> None:
+        self.result = result
+
+    async def ainvoke(self, arguments: dict[str, Any]) -> str:
+        return self.result
 
 
 @tool
@@ -72,3 +82,60 @@ def test_as_text_extracts_mapping_based_mcp_text_content() -> None:
     result = {"content": [{"type": "text", "text": DIFF}], "isError": False}
 
     assert _as_text(result) == DIFF
+
+
+@pytest.mark.asyncio
+async def test_pull_request_reader_uses_mcp_unified_diff(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def unexpected_fallback(*args: Any, **kwargs: Any) -> str:
+        raise AssertionError("REST fallback should not run for a unified MCP diff")
+
+    monkeypatch.setattr(github, "_fetch_rest_diff", unexpected_fallback)
+    reader = MCPPullRequestReader(
+        cast(BaseTool, FakePullRequestTool(DIFF)),
+        1,
+        "read-token",
+        "https://api.github.test",
+        10_000,
+    )
+
+    result = await reader.diff(PullRequestRef(owner="owner", repo="repo", number=7))
+
+    assert result == DIFF
+
+
+@pytest.mark.asyncio
+async def test_pull_request_reader_falls_back_when_mcp_blocks_diff(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[PullRequestRef, dict[str, Any]]] = []
+
+    def fake_fallback(pr: PullRequestRef, **kwargs: Any) -> str:
+        calls.append((pr, kwargs))
+        return DIFF
+
+    monkeypatch.setattr(github, "_fetch_rest_diff", fake_fallback)
+    reader = MCPPullRequestReader(
+        cast(BaseTool, FakePullRequestTool("Pull request content is restricted.")),
+        3,
+        "read-token",
+        "https://api.github.test",
+        500,
+    )
+    pr = PullRequestRef(owner="owner", repo="repo", number=7)
+
+    result = await reader.diff(pr)
+
+    assert result == DIFF
+    assert calls == [
+        (
+            pr,
+            {
+                "token": "read-token",
+                "api_url": "https://api.github.test",
+                "timeout": 3,
+                "max_bytes": 501,
+            },
+        )
+    ]

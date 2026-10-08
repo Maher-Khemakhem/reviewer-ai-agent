@@ -51,6 +51,8 @@ async def review_pull_request_result(
         url=settings.github_mcp_url,
         token=github_token if github_token is not None else settings.require_github_token(),
         timeout=settings.tool_timeout_seconds,
+        api_url=settings.github_api_url,
+        max_diff_chars=settings.max_diff_chars,
     ) as github:
         context_reader = CachedFileContextReader(github.file_context())
         reviewer_limits = SpecialistReviewerLimits(

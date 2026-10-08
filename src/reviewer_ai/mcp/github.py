@@ -1,13 +1,19 @@
 import asyncio
 import json
+import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote
+from urllib.request import Request, urlopen
 
 from langchain.mcp import MCPAdapter
 from langchain_core.tools import BaseTool
 
 from reviewer_ai.domain.models import PullRequestMetadata, PullRequestRef
+
+logger = logging.getLogger(__name__)
 
 
 class PullRequestReader(Protocol):
@@ -88,6 +94,38 @@ def _as_text(value: Any) -> str:
     return str(value)
 
 
+def _looks_like_unified_diff(value: str) -> bool:
+    return value.startswith("diff --git ") or "\ndiff --git " in value
+
+
+def _fetch_rest_diff(
+    pr: PullRequestRef,
+    *,
+    token: str,
+    api_url: str,
+    timeout: float,
+    max_bytes: int,
+) -> str:
+    owner = quote(pr.owner, safe="")
+    repo = quote(pr.repo, safe="")
+    request = Request(
+        f"{api_url.rstrip('/')}/repos/{owner}/{repo}/pulls/{pr.number}",
+        headers={
+            "Accept": "application/vnd.github.diff",
+            "Authorization": f"Bearer {token}",
+            "User-Agent": "reviewer-ai-agent",
+            "X-GitHub-Api-Version": "2022-11-28",
+        },
+    )
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            return response.read(max_bytes).decode("utf-8", errors="replace")
+    except HTTPError as error:
+        raise RuntimeError(f"GitHub REST diff fallback failed with HTTP {error.code}") from error
+    except (URLError, TimeoutError) as error:
+        raise RuntimeError("GitHub REST diff fallback could not reach GitHub") from error
+
+
 async def _invoke(
     tool: BaseTool,
     arguments: dict[str, Any],
@@ -112,6 +150,9 @@ def _json_object(raw: Any) -> dict[str, Any]:
 class MCPPullRequestReader:
     tool: BaseTool
     timeout: float
+    token: str
+    api_url: str
+    max_diff_chars: int
 
     async def _read(self, pr: PullRequestRef, method: str) -> Any:
         return await _invoke(
@@ -142,7 +183,22 @@ class MCPPullRequestReader:
         )
 
     async def diff(self, pr: PullRequestRef) -> str:
-        return _as_text(await self._read(pr, "get_diff"))
+        result = _as_text(await self._read(pr, "get_diff"))
+        if not result or _looks_like_unified_diff(result):
+            return result
+
+        logger.warning(
+            "GitHub MCP did not return a unified pull-request diff; "
+            "using the read-only GitHub REST fallback"
+        )
+        return await asyncio.to_thread(
+            _fetch_rest_diff,
+            pr,
+            token=self.token,
+            api_url=self.api_url,
+            timeout=self.timeout,
+            max_bytes=self.max_diff_chars + 1,
+        )
 
 
 @dataclass(frozen=True)
@@ -167,7 +223,15 @@ class MCPFileContextReader:
 class GitHubMCPConnection:
     """Read-only GitHub MCP connection with narrow projections for graph nodes."""
 
-    def __init__(self, *, url: str, token: str, timeout: float) -> None:
+    def __init__(
+        self,
+        *,
+        url: str,
+        token: str,
+        timeout: float,
+        api_url: str = "https://api.github.com",
+        max_diff_chars: int = 100_000,
+    ) -> None:
         self._target = {
             "mcpServers": {
                 "github": {
@@ -181,6 +245,9 @@ class GitHubMCPConnection:
             }
         }
         self._timeout = timeout
+        self._token = token
+        self._api_url = api_url
+        self._max_diff_chars = max_diff_chars
         self._adapter: MCPAdapter | None = None
         self._tools: dict[str, BaseTool] = {}
 
@@ -196,7 +263,13 @@ class GitHubMCPConnection:
             await self._adapter.__aexit__(exc_type, exc, traceback)
 
     def pull_requests(self) -> PullRequestReader:
-        return MCPPullRequestReader(self._tools["pull_request_read"], self._timeout)
+        return MCPPullRequestReader(
+            self._tools["pull_request_read"],
+            self._timeout,
+            self._token,
+            self._api_url,
+            self._max_diff_chars,
+        )
 
     def file_context(self) -> FileContextReader:
         return MCPFileContextReader(self._tools["get_file_contents"], self._timeout)
