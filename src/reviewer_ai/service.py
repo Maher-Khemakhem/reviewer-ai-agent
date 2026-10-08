@@ -53,6 +53,7 @@ async def review_pull_request_result(
         timeout=settings.tool_timeout_seconds,
         api_url=settings.github_api_url,
         max_diff_chars=settings.max_diff_chars,
+        log_diff=settings.log_diff,
     ) as github:
         context_reader = CachedFileContextReader(github.file_context())
         reviewer_limits = SpecialistReviewerLimits(

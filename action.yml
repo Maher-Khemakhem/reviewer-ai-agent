@@ -12,6 +12,10 @@ inputs:
     description: Post an idempotent GitHub review with inline comments.
     required: false
     default: "false"
+  log-diff:
+    description: Print the bounded pull-request diff in the workflow log for debugging.
+    required: false
+    default: "false"
 
 runs:
   using: composite
@@ -33,6 +37,7 @@ runs:
         REVIEWER_TARGET_REPOSITORY: ${{ inputs.repository }}
         REVIEWER_TARGET_PR_NUMBER: ${{ inputs.pr-number }}
         REVIEWER_POST_COMMENTS: ${{ inputs.post-comments }}
+        REVIEWER_LOG_DIFF: ${{ inputs.log-diff }}
       run: >-
         uv run --project "$GITHUB_ACTION_PATH" --no-dev reviewer review
         "$REVIEWER_TARGET_REPOSITORY" "$REVIEWER_TARGET_PR_NUMBER" --json

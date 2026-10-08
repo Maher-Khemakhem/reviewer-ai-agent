@@ -60,6 +60,13 @@ required. Findings are always printed as JSON in the target repository's
 **Review pull request** workflow log. The example also enables a non-blocking
 GitHub review with inline comments; see [github-posting.md](github-posting.md).
 
+For temporary diff diagnostics, add `log-diff: "true"` under the action's
+`with:` block. The log identifies the source and prints either the GitHub MCP
+`get_diff` response or, when MCP does not return a unified diff, both that
+response and the GitHub REST fallback diff. Output is limited by
+`REVIEWER_MAX_DIFF_CHARS`. Disable the option after debugging because the
+workflow log will contain changed source code.
+
 Syntax checking defaults to `REVIEWER_SYNTAX_MODE=hybrid`: Python, JSON, YAML,
 and TOML use deterministic parsers, while other source languages use the model
 fallback. See [syntax-checking.md](syntax-checking.md) for the modes and output

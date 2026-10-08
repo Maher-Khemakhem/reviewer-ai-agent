@@ -98,6 +98,20 @@ def _looks_like_unified_diff(value: str) -> bool:
     return value.startswith("diff --git ") or "\ndiff --git " in value
 
 
+def _log_diff_payload(source: str, value: str, max_chars: int) -> None:
+    displayed = value[:max_chars]
+    truncated = len(value) > len(displayed)
+    lines = displayed.splitlines() or [""]
+    safe_payload = "\n".join(f"DIFF | {line}" for line in lines)
+    logger.warning(
+        "Reviewer diff debug: %s (%d characters%s)\n%s",
+        source,
+        len(value),
+        ", truncated" if truncated else "",
+        safe_payload,
+    )
+
+
 def _fetch_rest_diff(
     pr: PullRequestRef,
     *,
@@ -153,6 +167,7 @@ class MCPPullRequestReader:
     token: str
     api_url: str
     max_diff_chars: int
+    log_diff: bool = False
 
     async def _read(self, pr: PullRequestRef, method: str) -> Any:
         return await _invoke(
@@ -184,6 +199,8 @@ class MCPPullRequestReader:
 
     async def diff(self, pr: PullRequestRef) -> str:
         result = _as_text(await self._read(pr, "get_diff"))
+        if self.log_diff:
+            _log_diff_payload("GitHub MCP get_diff response", result, self.max_diff_chars)
         if not result or _looks_like_unified_diff(result):
             return result
 
@@ -191,7 +208,7 @@ class MCPPullRequestReader:
             "GitHub MCP did not return a unified pull-request diff; "
             "using the read-only GitHub REST fallback"
         )
-        return await asyncio.to_thread(
+        fallback = await asyncio.to_thread(
             _fetch_rest_diff,
             pr,
             token=self.token,
@@ -199,6 +216,9 @@ class MCPPullRequestReader:
             timeout=self.timeout,
             max_bytes=self.max_diff_chars + 1,
         )
+        if self.log_diff:
+            _log_diff_payload("GitHub REST fallback diff", fallback, self.max_diff_chars)
+        return fallback
 
 
 @dataclass(frozen=True)
@@ -231,6 +251,7 @@ class GitHubMCPConnection:
         timeout: float,
         api_url: str = "https://api.github.com",
         max_diff_chars: int = 100_000,
+        log_diff: bool = False,
     ) -> None:
         self._target = {
             "mcpServers": {
@@ -248,6 +269,7 @@ class GitHubMCPConnection:
         self._token = token
         self._api_url = api_url
         self._max_diff_chars = max_diff_chars
+        self._log_diff = log_diff
         self._adapter: MCPAdapter | None = None
         self._tools: dict[str, BaseTool] = {}
 
@@ -269,6 +291,7 @@ class GitHubMCPConnection:
             self._token,
             self._api_url,
             self._max_diff_chars,
+            self._log_diff,
         )
 
     def file_context(self) -> FileContextReader:

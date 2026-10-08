@@ -108,6 +108,7 @@ async def test_pull_request_reader_uses_mcp_unified_diff(
 @pytest.mark.asyncio
 async def test_pull_request_reader_falls_back_when_mcp_blocks_diff(
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     calls: list[tuple[PullRequestRef, dict[str, Any]]] = []
 
@@ -122,12 +123,17 @@ async def test_pull_request_reader_falls_back_when_mcp_blocks_diff(
         "read-token",
         "https://api.github.test",
         500,
+        True,
     )
     pr = PullRequestRef(owner="owner", repo="repo", number=7)
 
     result = await reader.diff(pr)
 
     assert result == DIFF
+    assert "Reviewer diff debug: GitHub MCP get_diff response" in caplog.text
+    assert "DIFF | Pull request content is restricted." in caplog.text
+    assert "Reviewer diff debug: GitHub REST fallback diff" in caplog.text
+    assert "DIFF | +value = 2" in caplog.text
     assert calls == [
         (
             pr,

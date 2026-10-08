@@ -357,6 +357,7 @@ See [`.env.example`](.env.example) for configuration. The main controls include:
 | `REVIEWER_VALIDATE_CODE_EDITS` | Parse complete files after applying generated edits in memory | `true` |
 | `REVIEWER_POST_COMMENTS` | Post an idempotent, non-blocking GitHub PR review | `false` |
 | `REVIEWER_POST_TOKEN` | Separate token used only for posting PR reviews | unset |
+| `REVIEWER_LOG_DIFF` | Print the bounded MCP response and REST fallback diff for debugging | `false` |
 | `REVIEWER_GITHUB_API_URL` | REST API base URL used for opt-in posting | `https://api.github.com` |
 | `REVIEWER_EVAL_INPUT_COST_PER_MILLION` | Input price used for evaluation cost estimates | `0` |
 | `REVIEWER_EVAL_OUTPUT_COST_PER_MILLION` | Output price used for evaluation cost estimates | `0` |
