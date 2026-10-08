@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import PurePosixPath
@@ -10,6 +11,8 @@ from reviewer_ai.domain.models import ChangedFile, Finding, FindingCategory, Sev
 from reviewer_ai.domain.state import CodeFixState, ReviewState, SpecialistReviewState
 from reviewer_ai.github.diff import is_changed_line, parse_changed_files
 from reviewer_ai.mcp.github import PullRequestReader
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -265,10 +268,18 @@ def build_review_graph(
             pr_reader.diff(state.pr),
         )
         diff = full_diff[: limits.max_diff_chars]
+        changed_files = parse_changed_files(diff)
+        added_lines = sum(len(changed.added_lines) for changed in changed_files)
+        if full_diff.strip() and added_lines == 0:
+            logger.warning(
+                "Pull request diff contained %d characters but produced no added lines; "
+                "model reviewers will not run",
+                len(full_diff),
+            )
         return {
             "metadata": metadata,
             "diff": diff,
-            "changed_files": parse_changed_files(diff),
+            "changed_files": changed_files,
         }
 
     async def route_reviewers(state: ReviewState) -> dict[str, object]:

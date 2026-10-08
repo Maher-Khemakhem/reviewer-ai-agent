@@ -64,15 +64,25 @@ def _as_text(value: Any) -> str:
     if isinstance(value, Mapping):
         if isinstance(value.get("text"), str):
             return value["text"]
+        if value.get("content") is not None:
+            return _as_text(value["content"])
+        if value.get("artifact") is not None:
+            return _as_text(value["artifact"])
         if value.get("structured_content") is not None:
             return json.dumps(value["structured_content"], ensure_ascii=False)
         return json.dumps(value, ensure_ascii=False, default=str)
+    text = getattr(value, "text", None)
+    if isinstance(text, str):
+        return text
     content = getattr(value, "content", None)
     if content is not None and content is not value:
         return _as_text(content)
     artifact = getattr(value, "artifact", None)
     if artifact is not None:
         return _as_text(artifact)
+    structured_content = getattr(value, "structured_content", None)
+    if structured_content is not None:
+        return json.dumps(structured_content, ensure_ascii=False, default=str)
     if isinstance(value, Sequence):
         return "\n".join(_as_text(item) for item in value)
     return str(value)
