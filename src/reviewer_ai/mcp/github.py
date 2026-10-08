@@ -98,6 +98,54 @@ def _looks_like_unified_diff(value: str) -> bool:
     return value.startswith("diff --git ") or "\ndiff --git " in value
 
 
+def _unwrap_diff(value: Any) -> str:
+    text = _as_text(value)
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError:
+        return text
+    if isinstance(parsed, Mapping) and isinstance(parsed.get("diff"), str):
+        return parsed["diff"]
+    return text
+
+
+def _text_parts(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, bytes):
+        return [value.decode("utf-8", errors="replace")]
+    if isinstance(value, Mapping):
+        content = value.get("content")
+        if content is not None:
+            return _text_parts(content)
+        text = value.get("text")
+        return [text] if isinstance(text, str) else []
+    content = getattr(value, "content", None)
+    if content is not None and content is not value:
+        return _text_parts(content)
+    text = getattr(value, "text", None)
+    if isinstance(text, str):
+        return [text]
+    if isinstance(value, Sequence):
+        parts: list[str] = []
+        for item in value:
+            parts.extend(_text_parts(item))
+        return parts
+    return []
+
+
+def _unwrap_file_content(value: Any) -> str:
+    parts = _text_parts(value)
+    source_parts = [
+        part
+        for part in parts
+        if not part.lstrip().casefold().startswith("successfully downloaded text file")
+    ]
+    if source_parts:
+        return "\n".join(source_parts)
+    return _as_text(value)
+
+
 def _log_diff_payload(source: str, value: str, max_chars: int) -> None:
     displayed = value[:max_chars]
     truncated = len(value) > len(displayed)
@@ -198,7 +246,7 @@ class MCPPullRequestReader:
         )
 
     async def diff(self, pr: PullRequestRef) -> str:
-        result = _as_text(await self._read(pr, "get_diff"))
+        result = _unwrap_diff(await self._read(pr, "get_diff"))
         if self.log_diff:
             _log_diff_payload("GitHub MCP get_diff response", result, self.max_diff_chars)
         if not result or _looks_like_unified_diff(result):
@@ -237,7 +285,7 @@ class MCPFileContextReader:
             },
             self.timeout,
         )
-        return _as_text(result)
+        return _unwrap_file_content(result)
 
 
 class GitHubMCPConnection:

@@ -42,8 +42,9 @@ For each run, the application performs these steps:
 2. The target workflow starts the configured reviewer action revision (`@main` during
    development or a version tag such as `@v4` for a stable release).
 3. The CLI connects to GitHub MCP using a read-only token and fetches the PR metadata and
-   unified diff. If GitHub MCP's pull-request lockdown returns a restriction notice instead of
-   the diff, the same read-only token retrieves the diff through GitHub's REST API.
+   unified diff. It unwraps GitHub MCP's structured diff response and embedded file resources.
+   If MCP still does not return a unified diff, the same read-only token retrieves it through
+   GitHub's REST API.
 4. The diff parser records every changed file and its new-side added lines.
 5. The LangGraph router selects only the specialists relevant to the changed paths and diff.
 6. Selected specialists run concurrently. They share a cache when loading full file context,
