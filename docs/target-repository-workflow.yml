@@ -8,7 +8,7 @@ on:
 
 permissions:
   contents: read
-  pull-requests: read
+  pull-requests: write
 
 concurrency:
   group: reviewer-${{ github.event.pull_request.number }}
@@ -21,10 +21,12 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Review pull request
-        uses: YOUR_GITHUB_OWNER/reviewer-ai-agent@v2
+        uses: YOUR_GITHUB_OWNER/reviewer-ai-agent@v4
         with:
           repository: ${{ github.repository }}
           pr-number: ${{ github.event.pull_request.number }}
+          post-comments: "true"
         env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-          GITHUB_TOKEN: ${{ secrets.REVIEWER_GITHUB_TOKEN || github.token }}
+          GITHUB_TOKEN: ${{ secrets.REVIEWER_GITHUB_TOKEN }}
+          REVIEWER_POST_TOKEN: ${{ github.token }}

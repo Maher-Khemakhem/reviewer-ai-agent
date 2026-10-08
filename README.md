@@ -1,11 +1,12 @@
 # Reviewer AI Agent
 
-Reviewer AI Agent is a read-only, multi-agent pull-request reviewer built with LangGraph,
+Reviewer AI Agent is a code-read-only, multi-agent pull-request reviewer built with LangGraph,
 GitHub MCP, and Groq. It reads a real GitHub pull request, routes the change to relevant
 specialists, verifies their findings, and optionally generates exact replacement code.
 
-The current `v2` release prints structured JSON in the GitHub Actions log. It does **not**
-comment on the pull request, commit generated code, or modify the target repository.
+The reviewer always prints structured JSON in the GitHub Actions log. It can also post a
+non-blocking GitHub review with inline comments when that behavior is explicitly enabled. It
+never commits generated code or modifies the target repository.
 
 ## How the application works
 
@@ -31,6 +32,7 @@ flowchart TD
 
     VERIFY --> FIXER[Code-fixer subgraph]
     FIXER --> JSON[Structured JSON in the Actions log]
+    FIXER -->|opt-in| COMMENTS[GitHub review with inline comments]
 ```
 
 For each run, the application performs these steps:
@@ -54,6 +56,8 @@ For each run, the application performs these steps:
     non-test finding.
 12. The CLI prints the final findings as JSON. GitHub Actions stores that JSON in the workflow
     log.
+13. When `REVIEWER_POST_COMMENTS=true`, a separate write-scoped token posts one non-blocking PR
+    review. Valid contiguous edits on added lines are rendered as GitHub suggestion blocks.
 
 One specialist may fail without stopping the other specialists. The run fails when every
 selected specialist fails. Partial failures are written as warnings in the workflow log.
@@ -87,6 +91,10 @@ A model response is not accepted automatically. A finding must:
 
 Accepted findings are ordered by severity, confidence, file, and line. The default global limit
 is five findings.
+
+The final verifier also corrects one narrow specialist-scope error: a test-coverage finding that
+names a concrete runtime exception and recommends a production-code fix is reclassified as
+`correctness`. The original `reviewer` field remains unchanged to preserve provenance.
 
 An empty result:
 
@@ -155,6 +163,7 @@ The `validation` field is:
 - A fine-grained GitHub token with only:
   - Contents: read
   - Pull requests: read
+- When PR posting is enabled, a separate token with Pull requests: write
 
 The default model is `openai/gpt-oss-120b` through Groq's free API plan. Provider, model, token
 budgets, context limits, and timeouts are configuration rather than hard-coded behavior. Free-tier
@@ -190,7 +199,7 @@ Fill in `GROQ_API_KEY` and `GITHUB_TOKEN` in `.env`. Never commit that file.
 There are two repositories:
 
 1. **Reviewer repository**: this project, published as the private reusable action
-   `Maher-Khemakhem/reviewer-ai-agent@v2`.
+   `Maher-Khemakhem/reviewer-ai-agent@v4`.
 2. **Target repository**: the private project whose pull requests should be reviewed.
 
 In the target repository, add this file to
@@ -206,7 +215,7 @@ on:
 
 permissions:
   contents: read
-  pull-requests: read
+  pull-requests: write
 
 concurrency:
   group: reviewer-${{ github.event.pull_request.number }}
@@ -219,18 +228,21 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Review pull request
-        uses: Maher-Khemakhem/reviewer-ai-agent@v2
+        uses: Maher-Khemakhem/reviewer-ai-agent@v4
         with:
           repository: ${{ github.repository }}
           pr-number: ${{ github.event.pull_request.number }}
+          post-comments: "true"
         env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-          GITHUB_TOKEN: ${{ secrets.REVIEWER_GITHUB_TOKEN || github.token }}
+          GITHUB_TOKEN: ${{ secrets.REVIEWER_GITHUB_TOKEN }}
+          REVIEWER_POST_TOKEN: ${{ github.token }}
 ```
 
-Configure `GROQ_API_KEY` in the target repository under **Settings -> Secrets and variables ->
-Actions**. `REVIEWER_GITHUB_TOKEN` is optional; when it is absent, the workflow uses GitHub's
-short-lived `github.token`.
+Configure `GROQ_API_KEY` and a read-only `REVIEWER_GITHUB_TOKEN` in the target repository under
+**Settings -> Secrets and variables -> Actions**. In the posting example, GitHub's short-lived
+`github.token` is passed separately as `REVIEWER_POST_TOKEN` and receives Pull requests: write.
+The MCP reader never receives that write-capable token.
 
 Because the reviewer action is private, its repository must allow access from the target
 repository under **Settings -> Actions -> General -> Access**.
@@ -240,7 +252,8 @@ pull-request branch. Keep this security boundary intact: do not check out and ex
 with the same privileged job.
 
 See [the detailed GitHub Actions setup](docs/github-actions.md) for the two-repository and private
-access configuration.
+access configuration. See [GitHub review posting](docs/github-posting.md) for idempotency,
+fallback behavior, and the security tradeoff.
 
 ## Review a pull request locally
 
@@ -283,6 +296,9 @@ See [`.env.example`](.env.example) for configuration. The main controls include:
 | `REVIEWER_MAX_CODE_EDITS` | Maximum generated code edits | `5` |
 | `REVIEWER_MAX_CODE_EDIT_LINES` | Maximum replaced lines per edit | `40` |
 | `REVIEWER_VALIDATE_CODE_EDITS` | Parse complete files after applying generated edits in memory | `true` |
+| `REVIEWER_POST_COMMENTS` | Post an idempotent, non-blocking GitHub PR review | `false` |
+| `REVIEWER_POST_TOKEN` | Separate token used only for posting PR reviews | unset |
+| `REVIEWER_GITHUB_API_URL` | REST API base URL used for opt-in posting | `https://api.github.com` |
 | `REVIEWER_MAX_PARALLEL_REVIEWERS` | Maximum concurrent specialist calls | `3` |
 | `REVIEWER_RECURSION_LIMIT` | LangGraph recursion safeguard | `8` |
 | `REVIEWER_SYNTAX_MODE` | Syntax strategy: `hybrid`, `parser`, or `model` | `hybrid` |
@@ -293,15 +309,18 @@ locally restricted to `pull_request_read` and `get_file_contents`.
 
 ## Current limitations
 
-- The action only prints results in its log; it does not post a GitHub review or comment.
+- PR posting is disabled by default and requires a separate write-scoped token when enabled.
+- GitHub can reject an inline comment when a diff line becomes outdated or is no longer
+  commentable. The reviewer logs a warning and preserves the JSON output instead of failing the
+  analysis.
 - Generated edits are suggestions and are never applied to the PR branch.
 - Edits for languages without a registered parser remain explicitly `unavailable` for syntax
   validation.
 - Python, JSON, YAML, and TOML have deterministic syntax detection. Other languages use the
   model fallback by default, so false negatives remain possible for them.
-- Specialists use model instructions to stay within their responsibilities. A model can still
-  produce an off-topic result, which is then labeled with that specialist's category.
+- Specialist scope remains model-based. A narrow runtime-error guard corrects common test-agent
+  misclassification, but other off-topic classifications are still possible.
 - Findings must point to added lines, so problems on unchanged lines are intentionally omitted.
 - Large diffs and file contexts are truncated according to the configured limits.
-- Tree-sitter or compiler adapters for additional languages, final critic classification,
-  GitHub posting, persisted human approval, evals, and tracing remain future work.
+- Tree-sitter or compiler adapters for additional languages, general critic classification,
+  persisted human approval, evals, and tracing remain future work.

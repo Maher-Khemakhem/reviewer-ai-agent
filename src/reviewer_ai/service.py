@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from dataclasses import dataclass
 
 from reviewer_ai.agents.specialists import (
     SPECIALISTS,
@@ -14,7 +15,7 @@ from reviewer_ai.agents.specialists import (
     build_syntax_reviewer,
 )
 from reviewer_ai.config import Settings
-from reviewer_ai.domain.models import Finding, PullRequestRef
+from reviewer_ai.domain.models import ChangedFile, Finding, PullRequestRef
 from reviewer_ai.domain.state import ReviewState
 from reviewer_ai.graph.workflow import ReviewLimits, build_review_graph
 from reviewer_ai.mcp.github import CachedFileContextReader, GitHubMCPConnection
@@ -22,9 +23,22 @@ from reviewer_ai.mcp.github import CachedFileContextReader, GitHubMCPConnection
 logger = logging.getLogger(__name__)
 
 
+@dataclass(frozen=True)
+class ReviewResult:
+    findings: list[Finding]
+    changed_files: list[ChangedFile]
+
+
 async def review_pull_request(
     settings: Settings, pr: PullRequestRef, *, github_token: str | None = None
 ) -> list[Finding]:
+    result = await review_pull_request_result(settings, pr, github_token=github_token)
+    return result.findings
+
+
+async def review_pull_request_result(
+    settings: Settings, pr: PullRequestRef, *, github_token: str | None = None
+) -> ReviewResult:
     analyzer = GroqReviewAnalyzer(
         api_key=settings.require_groq_api_key(),
         model=settings.model,
@@ -102,7 +116,11 @@ async def review_pull_request(
     )
     if reviewer_errors:
         logger.warning("Review completed with failed specialists: %s", ", ".join(reviewer_errors))
-    findings = result.findings if isinstance(result, ReviewState) else result["findings"]
-    return [
-        item if isinstance(item, Finding) else Finding.model_validate(item) for item in findings
+    raw_findings = result.findings if isinstance(result, ReviewState) else result["findings"]
+    findings = [
+        item if isinstance(item, Finding) else Finding.model_validate(item) for item in raw_findings
     ]
+    changed_files = (
+        result.changed_files if isinstance(result, ReviewState) else result["changed_files"]
+    )
+    return ReviewResult(findings=findings, changed_files=changed_files)

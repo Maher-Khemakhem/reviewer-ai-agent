@@ -1,5 +1,5 @@
 name: Reviewer AI
-description: Run a read-only multi-agent AI review for a GitHub pull request.
+description: Review pull-request code without checking it out or executing it.
 
 inputs:
   repository:
@@ -8,6 +8,10 @@ inputs:
   pr-number:
     description: Pull request number to review.
     required: true
+  post-comments:
+    description: Post an idempotent GitHub review with inline comments.
+    required: false
+    default: "false"
 
 runs:
   using: composite
@@ -28,6 +32,7 @@ runs:
       env:
         REVIEWER_TARGET_REPOSITORY: ${{ inputs.repository }}
         REVIEWER_TARGET_PR_NUMBER: ${{ inputs.pr-number }}
+        REVIEWER_POST_COMMENTS: ${{ inputs.post-comments }}
       run: >-
         uv run --project "$GITHUB_ACTION_PATH" --no-dev reviewer review
         "$REVIEWER_TARGET_REPOSITORY" "$REVIEWER_TARGET_PR_NUMBER" --json

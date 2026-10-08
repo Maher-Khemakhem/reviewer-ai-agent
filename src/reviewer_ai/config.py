@@ -19,7 +19,9 @@ class Settings(BaseSettings):
     model: str = "openai/gpt-oss-120b"
     groq_api_key: SecretStr | None = Field(default=None, validation_alias="GROQ_API_KEY")
     github_token: SecretStr | None = Field(default=None, validation_alias="GITHUB_TOKEN")
+    post_token: SecretStr | None = Field(default=None, validation_alias="REVIEWER_POST_TOKEN")
     github_mcp_url: str = "https://api.githubcopilot.com/mcp/"
+    github_api_url: str = "https://api.github.com"
 
     tool_timeout_seconds: float = Field(default=30.0, gt=0, le=120)
     run_timeout_seconds: float = Field(default=120.0, gt=0, le=600)
@@ -34,6 +36,7 @@ class Settings(BaseSettings):
     recursion_limit: int = Field(default=8, ge=2, le=50)
     syntax_mode: Literal["hybrid", "parser", "model"] = "hybrid"
     validate_code_edits: bool = True
+    post_comments: bool = False
 
     def require_groq_api_key(self) -> str:
         if self.groq_api_key is None:
@@ -49,6 +52,14 @@ class Settings(BaseSettings):
                 "Pull requests read permissions."
             )
         return self.github_token.get_secret_value()
+
+    def require_post_token(self) -> str:
+        if self.post_token is None:
+            raise ValueError(
+                "REVIEWER_POST_TOKEN is required when REVIEWER_POST_COMMENTS=true. "
+                "Use a separate token with Pull requests write permission."
+            )
+        return self.post_token.get_secret_value()
 
 
 @lru_cache(maxsize=1)

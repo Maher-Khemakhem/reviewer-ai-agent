@@ -16,10 +16,10 @@ small workflow.
 ## 1. Publish the reviewer action
 
 Create the `reviewer-ai-agent` GitHub repository, push this project, and create
-a version tag:
+a version tag after committing the posting feature:
 
 ```bash
-git tag -a v2 -m "Reviewer AI v2"
+git tag -a v4 -m "Reviewer AI v4"
 git push origin main --follow-tags
 ```
 
@@ -36,10 +36,10 @@ repository:
 
 ```yaml
 - name: Review pull request
-  uses: YOUR_GITHUB_OWNER/reviewer-ai-agent@v2
+  uses: YOUR_GITHUB_OWNER/reviewer-ai-agent@v4
 ```
 
-For stronger supply-chain pinning, replace `v2` with the full commit SHA after
+For stronger supply-chain pinning, replace `v4` with the full commit SHA after
 the first successful run.
 
 The target workflow starts a review when a pull request is opened, reopened,
@@ -52,14 +52,13 @@ In the **target repository**, open **Settings -> Secrets and variables ->
 Actions** and create:
 
 - `GROQ_API_KEY`: required API key used by the configured Groq model.
-- `REVIEWER_GITHUB_TOKEN`: optional fine-grained token with **Contents: read**
-  and **Pull requests: read**. Without it, the workflow first uses GitHub's
-  short-lived `GITHUB_TOKEN`.
+- `REVIEWER_GITHUB_TOKEN`: fine-grained token with **Contents: read** and
+  **Pull requests: read**. It is used only by the read-only MCP connection.
 
 No webhook endpoint, public tunnel, GitHub App, queue, or always-on machine is
-required. Findings are printed as JSON in the target repository's **Review
-pull request** workflow log. This version remains read-only and does not post
-a PR comment or submit a GitHub review.
+required. Findings are always printed as JSON in the target repository's
+**Review pull request** workflow log. The example also enables a non-blocking
+GitHub review with inline comments; see [github-posting.md](github-posting.md).
 
 Syntax checking defaults to `REVIEWER_SYNTAX_MODE=hybrid`: Python, JSON, YAML,
 and TOML use deterministic parsers, while other source languages use the model
@@ -84,6 +83,11 @@ untrusted model input.
 Keep that boundary intact: do not add a checkout of the pull request's head or
 merge commit, and do not add a step that executes files supplied by the pull
 request.
+
+The example grants `pull-requests: write` to GitHub's short-lived workflow
+token and passes it as `REVIEWER_POST_TOKEN`. It passes the distinct,
+read-only `REVIEWER_GITHUB_TOKEN` to MCP. Never replace the MCP token with the
+write-capable posting token.
 
 For a public target repository, confirm that its GitHub Actions event policy
 permits `pull_request_target`. GitHub documents the current default policy and

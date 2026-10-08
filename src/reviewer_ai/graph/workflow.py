@@ -6,7 +6,7 @@ from typing import Any
 
 from langgraph.graph import END, START, StateGraph
 
-from reviewer_ai.domain.models import ChangedFile, Finding, Severity
+from reviewer_ai.domain.models import ChangedFile, Finding, FindingCategory, Severity
 from reviewer_ai.domain.state import CodeFixState, ReviewState, SpecialistReviewState
 from reviewer_ai.github.diff import is_changed_line, parse_changed_files
 from reviewer_ai.mcp.github import PullRequestReader
@@ -90,6 +90,28 @@ _SEVERITY_ORDER = {
     Severity.HIGH: 1,
     Severity.MEDIUM: 2,
     Severity.LOW: 3,
+}
+_RUNTIME_DEFECT_SIGNALS = {
+    "attributeerror",
+    "exception",
+    "import failure",
+    "importerror",
+    "indexerror",
+    "keyerror",
+    "nameerror",
+    "runtime error",
+    "typeerror",
+    "undefined identifier",
+    "zerodivisionerror",
+}
+_TEST_FIX_SIGNALS = {
+    "add a test",
+    "add tests",
+    "assert ",
+    "assertion",
+    "test case",
+    "test coverage",
+    "update the test",
 }
 
 
@@ -175,7 +197,8 @@ def verify_findings(
     """Apply the final deterministic evidence, confidence, and duplication gate."""
 
     accepted: dict[tuple[str, int, str], Finding] = {}
-    for finding in candidates:
+    for candidate in candidates:
+        finding = _normalize_finding_scope(candidate)
         if finding.confidence < 0.65:
             continue
         if not is_changed_line(changed_files, finding.file, finding.line):
@@ -198,6 +221,25 @@ def verify_findings(
             item.line,
         ),
     )[:max_findings]
+
+
+def _normalize_finding_scope(finding: Finding) -> Finding:
+    """Correct a narrow, high-signal test-specialist scope mistake.
+
+    Model specialists remain probabilistic. A finding that names a concrete runtime
+    failure and recommends changing production code is a correctness finding, even
+    when the test-coverage specialist produced it.
+    """
+
+    if finding.category != FindingCategory.TESTS:
+        return finding
+    description = f"{finding.title}\n{finding.rationale}".casefold()
+    suggested_fix = finding.suggested_fix.casefold()
+    if any(signal in description for signal in _RUNTIME_DEFECT_SIGNALS) and not any(
+        signal in suggested_fix for signal in _TEST_FIX_SIGNALS
+    ):
+        return finding.model_copy(update={"category": FindingCategory.CORRECTNESS})
+    return finding
 
 
 def build_review_graph(

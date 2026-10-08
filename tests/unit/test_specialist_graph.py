@@ -233,6 +233,49 @@ def test_verifier_deduplicates_sorts_and_enforces_global_limit() -> None:
     assert result == [duplicate_high]
 
 
+def test_verifier_reclassifies_runtime_failure_reported_by_tests_specialist() -> None:
+    changed = [
+        ChangedFile(
+            path="test.py",
+            added_lines=(ChangedLine(file="test.py", line=2, content="undefined_name"),),
+        )
+    ]
+    misplaced = _finding(
+        file="test.py",
+        line=2,
+        category=FindingCategory.TESTS,
+        reviewer="tests",
+        title="Undefined identifier causes import failure",
+        rationale="The added expression raises NameError while importing the module.",
+        suggested_fix="Remove the stray expression.",
+    )
+
+    result = verify_findings([misplaced], changed, max_findings=5)
+
+    assert result[0].category == FindingCategory.CORRECTNESS
+    assert result[0].reviewer == "tests"
+
+
+def test_verifier_keeps_real_missing_test_finding_in_tests_category() -> None:
+    changed = [
+        ChangedFile(
+            path="src/auth.py",
+            added_lines=(ChangedLine(file="src/auth.py", line=2, content="return decode(token)"),),
+        )
+    ]
+    missing_test = _finding(
+        category=FindingCategory.TESTS,
+        reviewer="tests",
+        title="Authentication failure path is untested",
+        rationale="No test covers the decoder raising an exception.",
+        suggested_fix="Add a test case that asserts the failure response.",
+    )
+
+    result = verify_findings([missing_test], changed, max_findings=5)
+
+    assert result[0].category == FindingCategory.TESTS
+
+
 async def test_parent_graph_runs_reviewers_and_isolates_one_failure() -> None:
     correctness_finding = _finding(category=FindingCategory.CORRECTNESS)
     tests_finding = _finding(
