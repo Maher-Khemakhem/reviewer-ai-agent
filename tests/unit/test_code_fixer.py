@@ -26,13 +26,16 @@ class FakeContextReader:
 
 
 class FakeCodeAnalyzer:
-    def __init__(self, output: CodeFixOutput) -> None:
-        self.output = output
+    def __init__(self, output: CodeFixOutput | list[CodeFixOutput]) -> None:
+        self.outputs = output if isinstance(output, list) else [output]
         self.prompt = ""
+        self.prompts: list[str] = []
 
     async def generate(self, prompt: str) -> CodeFixOutput:
         self.prompt = prompt
-        return self.output
+        self.prompts.append(prompt)
+        index = min(len(self.prompts) - 1, len(self.outputs) - 1)
+        return self.outputs[index]
 
 
 def _finding(category: FindingCategory = FindingCategory.SECURITY) -> Finding:
@@ -151,7 +154,7 @@ async def test_code_fixer_drops_edit_that_breaks_syntax(caplog) -> None:
     assert "Python parsing failed" in caplog.text
 
 
-async def test_code_fixer_drops_out_of_range_edit() -> None:
+async def test_code_fixer_drops_out_of_range_edit(caplog) -> None:
     edit = CodeEdit(
         file="src/auth.py",
         start_line=2,
@@ -165,9 +168,55 @@ async def test_code_fixer_drops_out_of_range_edit() -> None:
         CodeFixerLimits(max_context_chars=2_000, max_edits=3, max_edit_lines=20),
     )
 
-    result = await graph.ainvoke(_state([_finding()]))
+    with caplog.at_level(logging.WARNING):
+        result = await graph.ainvoke(_state([_finding()]))
 
     assert result["findings"][0].code_edit is None
+    assert "range exceeds the 2-line file" in caplog.text
+
+
+async def test_code_fixer_retries_once_after_empty_response(caplog) -> None:
+    edit = CodeEdit(
+        file="src/auth.py",
+        start_line=2,
+        end_line=2,
+        replacement="    validate(token)\n    return decode(token)",
+    )
+    analyzer = FakeCodeAnalyzer(
+        [
+            CodeFixOutput(),
+            CodeFixOutput(fixes=[GeneratedFix(finding_index=0, edit=edit)]),
+        ]
+    )
+    graph = build_code_fixer(
+        analyzer,
+        FakeContextReader(),
+        CodeFixerLimits(max_context_chars=2_000, max_edits=3, max_edit_lines=20),
+    )
+
+    with caplog.at_level(logging.WARNING):
+        result = await graph.ainvoke(_state([_finding()]))
+
+    assert result["findings"][0].code_edit is not None
+    assert len(analyzer.prompts) == 2
+    assert "Retry requirement" in analyzer.prompts[1]
+    assert "retrying once" in caplog.text
+
+
+async def test_code_fixer_stops_after_one_empty_retry(caplog) -> None:
+    analyzer = FakeCodeAnalyzer(CodeFixOutput())
+    graph = build_code_fixer(
+        analyzer,
+        FakeContextReader(),
+        CodeFixerLimits(max_context_chars=2_000, max_edits=3, max_edit_lines=20),
+    )
+
+    with caplog.at_level(logging.WARNING):
+        result = await graph.ainvoke(_state([_finding()]))
+
+    assert result["findings"][0].code_edit is None
+    assert len(analyzer.prompts) == 2
+    assert "no proposals after one retry" in caplog.text
 
 
 async def test_code_fixer_marks_unsupported_language_validation_unavailable() -> None:

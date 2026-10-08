@@ -26,7 +26,11 @@ class GroqReviewAnalyzer:
             temperature=0,
             max_retries=2,
         )
-        self._model = chat.with_structured_output(ReviewOutput, method="json_schema")
+        self._model = chat.with_structured_output(
+            ReviewOutput,
+            method="json_schema",
+            strict=True,
+        )
 
     async def analyze(self, prompt: str) -> ReviewOutput:
         result = await self._model.ainvoke(prompt)

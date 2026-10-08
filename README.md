@@ -141,7 +141,9 @@ application never applies or commits the edit to the repository. See
 [code-edit validation](docs/code-edit-validation.md).
 
 Edits embedded directly in a specialist model response are discarded. Only the dedicated
-code-fixer subgraph can attach a final `code_edit`.
+code-fixer subgraph can attach a final `code_edit`. The Groq adapters request strict JSON Schema
+output on supported models. When the first fixer response contains no proposals, the fixer makes
+one retry with an explicit instruction to reconsider every fixable finding.
 
 The `validation` field is:
 
@@ -157,6 +159,10 @@ The `validation` field is:
 - applying the replacement produces a deterministic syntax error; or
 - the finding is categorized as `tests`, because test-coverage findings currently produce test
   instructions rather than cross-file test edits.
+
+The workflow log distinguishes an empty fixer response from proposals rejected for an invalid
+finding index, mismatched file, invalid line range, missing context, excessive edit size, or
+failed deterministic syntax validation.
 
 ## Requirements
 

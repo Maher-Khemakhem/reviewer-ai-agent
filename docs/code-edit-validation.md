@@ -7,6 +7,11 @@ Specialist model responses are not trusted to supply edits. Any `code_edit`
 included in a specialist finding is cleared before verification. Only proposals
 created by the dedicated code-fixer subgraph can appear in the final output.
 
+The configured Groq model uses strict JSON Schema output when the provider and
+model support it. If the first code-fixer response contains no proposals, the
+subgraph retries once. A second empty response is accepted rather than creating
+an unsafe edit.
+
 When `REVIEWER_VALIDATE_CODE_EDITS=true` (the default), the code-fixer subgraph:
 
 1. validates the finding index, file path, inclusive range, and maximum size;
@@ -15,8 +20,9 @@ When `REVIEWER_VALIDATE_CODE_EDITS=true` (the default), the code-fixer subgraph:
 4. keeps the edit only when the complete edited file parses successfully.
 
 An edit that fails parsing is removed from the finding by setting `code_edit`
-to `null`. The log records the file, range, parser, error line, and parser
-message, but not the private source content.
+to `null`. The log records why an edit was absent or rejected, including the
+file, range, parser, error line, and parser message where applicable, but not
+the private source content.
 
 Retained edits include one of these statuses:
 

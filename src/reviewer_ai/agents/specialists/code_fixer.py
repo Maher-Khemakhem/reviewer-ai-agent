@@ -37,7 +37,11 @@ class GroqCodeFixAnalyzer:
             temperature=0,
             max_retries=2,
         )
-        self._model = chat.with_structured_output(CodeFixOutput, method="json_schema")
+        self._model = chat.with_structured_output(
+            CodeFixOutput,
+            method="json_schema",
+            strict=True,
+        )
 
     async def generate(self, prompt: str) -> CodeFixOutput:
         result = await self._model.ainvoke(prompt)
@@ -110,6 +114,17 @@ Full new-side file context follows. It may be incomplete:
 """
 
 
+def _retry_prompt(prompt: str) -> str:
+    return f"""{prompt}
+
+Retry requirement:
+- The previous response returned no fixes.
+- Re-evaluate every supplied non-test finding once.
+- Produce an exact minimal edit whenever the supplied file context is sufficient.
+- Return an empty fixes list only when no safe edit can be constructed from that context.
+"""
+
+
 def apply_edit_in_memory(source: str, edit: CodeEdit) -> str:
     """Apply an inclusive line replacement without writing to the repository."""
 
@@ -174,18 +189,58 @@ def _attach_valid_fixes(
     seen: set[int] = set()
     for proposal in proposals:
         index = proposal.finding_index
-        if index in seen or index >= len(findings):
+        if index in seen:
+            logger.warning("Dropped duplicate generated edit for finding index %d", index)
+            continue
+        if index >= len(findings):
+            logger.warning("Dropped generated edit with unknown finding index %d", index)
             continue
         finding = findings[index]
         edit = proposal.edit
-        if finding.category == FindingCategory.TESTS or edit.file != finding.file:
+        if finding.category == FindingCategory.TESTS:
+            logger.warning("Dropped generated edit for test-coverage finding index %d", index)
+            continue
+        if edit.file != finding.file:
+            logger.warning(
+                "Dropped generated edit for finding index %d because file %s does not match %s",
+                index,
+                edit.file,
+                finding.file,
+            )
             continue
         if not (edit.start_line <= finding.line <= edit.end_line):
+            logger.warning(
+                "Dropped generated edit for %s:%d-%d because it does not contain anchor line %d",
+                edit.file,
+                edit.start_line,
+                edit.end_line,
+                finding.line,
+            )
             continue
         if edit.end_line - edit.start_line + 1 > limits.max_edit_lines:
+            logger.warning(
+                "Dropped generated edit for %s:%d-%d because it exceeds the %d-line limit",
+                edit.file,
+                edit.start_line,
+                edit.end_line,
+                limits.max_edit_lines,
+            )
             continue
         context = state.file_contexts.get(edit.file)
-        if context is None or edit.end_line > len(context.splitlines()):
+        if context is None:
+            logger.warning(
+                "Dropped generated edit for %s because full-file context was unavailable",
+                edit.file,
+            )
+            continue
+        if edit.end_line > len(context.splitlines()):
+            logger.warning(
+                "Dropped generated edit for %s:%d-%d because the range exceeds the %d-line file",
+                edit.file,
+                edit.start_line,
+                edit.end_line,
+                len(context.splitlines()),
+            )
             continue
         validated_edit = _validated_edit(edit, context, options, registry)
         if validated_edit is None:
@@ -216,6 +271,11 @@ def build_code_fixer(
         contexts: dict[str, str] = {}
         for path, result in zip(paths, results, strict=True):
             if isinstance(result, BaseException):
+                logger.warning(
+                    "Code fixer could not load full-file context for %s: %s",
+                    path,
+                    type(result).__name__,
+                )
                 continue
             contexts[path] = result
         return {"file_contexts": contexts}
@@ -223,7 +283,13 @@ def build_code_fixer(
     async def generate_code(state: CodeFixState) -> dict[str, list[GeneratedFix]]:
         if not _fixable_findings(state):
             return {"proposed_fixes": []}
-        output = await analyzer.generate(_fix_prompt(state, limits))
+        prompt = _fix_prompt(state, limits)
+        output = await analyzer.generate(prompt)
+        if not output.fixes:
+            logger.warning("Code fixer returned no proposals; retrying once")
+            output = await analyzer.generate(_retry_prompt(prompt))
+        if not output.fixes:
+            logger.warning("Code fixer returned no proposals after one retry")
         return {"proposed_fixes": output.fixes}
 
     async def validate_code_edits(state: CodeFixState) -> dict[str, list[Finding]]:
