@@ -1,3 +1,5 @@
+import pytest
+
 from reviewer_ai.agents.specialists import SpecialistReviewerLimits
 from reviewer_ai.agents.specialists.syntax import (
     SyntaxReviewerOptions,
@@ -237,3 +239,22 @@ async def test_model_mode_uses_model_for_supported_file() -> None:
 
     assert result["findings"][0].source == FindingSource.MODEL
     assert analyzer.calls == 1
+
+
+@pytest.mark.parametrize(
+    ("path", "source"),
+    [
+        ("Answer.java", "class Answer {\n    int answer() { return 42 }\n}\n"),
+        ("answer.cpp", "int answer() {\n    return 42\n}\n"),
+    ],
+)
+async def test_java_cpp_syntax_uses_parser_without_model(path: str, source: str) -> None:
+    analyzer = FakeAnalyzer()
+    graph = build_syntax_reviewer(analyzer, FakeContextReader({path: source}), _limits())
+
+    result = await graph.ainvoke(_state(path, source, (1, 2, 3)))
+
+    assert len(result["findings"]) == 1
+    assert result["findings"][0].line == 2
+    assert result["findings"][0].source == FindingSource.PARSER
+    assert analyzer.calls == 0

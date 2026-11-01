@@ -3,10 +3,12 @@ import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import PurePosixPath
-from typing import Any
+from typing import Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
+from langgraph.types import Send
 
+from reviewer_ai.agents.triage import TriageAnalyzer, build_triage_prompt
 from reviewer_ai.domain.models import ChangedFile, Finding, FindingCategory, Severity
 from reviewer_ai.domain.state import CodeFixState, ReviewState, SpecialistReviewState
 from reviewer_ai.github.diff import is_changed_line, parse_changed_files
@@ -251,6 +253,7 @@ def build_review_graph(
     limits: ReviewLimits,
     *,
     code_fixer: Any | None = None,
+    triage_analyzer: TriageAnalyzer | None = None,
 ):
     """Compile the parent graph with routed, parallel specialist subgraphs."""
 
@@ -282,41 +285,70 @@ def build_review_graph(
             "changed_files": changed_files,
         }
 
-    async def route_reviewers(state: ReviewState) -> dict[str, object]:
-        return {
-            "selected_reviewers": select_reviewers(
-                state.changed_files,
-                state.diff,
-                set(reviewers),
-            )
-        }
-
-    def make_review_node(name: str, reviewer: Any):
-        async def review(state: ReviewState) -> dict[str, object]:
-            if name not in state.selected_reviewers:
-                return {}
-            if state.metadata is None:
-                raise RuntimeError("PR metadata was not loaded")
-            try:
-                result = await reviewer.ainvoke(
-                    SpecialistReviewState(
-                        metadata=state.metadata,
-                        diff=state.diff,
-                        changed_files=state.changed_files,
-                    )
+    async def triage_review(state: ReviewState) -> dict[str, object]:
+        available = set(reviewers)
+        if triage_analyzer is None:
+            return {
+                "selected_reviewers": select_reviewers(
+                    state.changed_files,
+                    state.diff,
+                    available,
                 )
-            except Exception as exc:
-                return {"reviewer_errors": [f"{name}: {type(exc).__name__}"]}
-            raw_findings = (
-                result.findings if isinstance(result, SpecialistReviewState) else result["findings"]
-            )
-            findings = [
-                item if isinstance(item, Finding) else Finding.model_validate(item)
-                for item in raw_findings
-            ]
-            return {"candidate_findings": findings}
+            }
+        try:
+            output = await triage_analyzer.analyze(build_triage_prompt(state, available))
+        except Exception as exc:
+            logger.warning("Triage failed; using deterministic routing: %s", type(exc).__name__)
+            return {
+                "selected_reviewers": select_reviewers(
+                    state.changed_files,
+                    state.diff,
+                    available,
+                ),
+                "triage_errors": [type(exc).__name__],
+            }
+        selected = [name for name in output.reviewers if name in available]
+        if "correctness" in available and any(item.added_lines for item in state.changed_files):
+            if "correctness" not in selected:
+                selected.insert(0, "correctness")
+        return {"selected_reviewers": list(dict.fromkeys(selected))}
 
-        return review
+    def dispatch_reviewers(state: ReviewState) -> list[Send | str]:
+        if not state.selected_reviewers:
+            return ["verify_findings"]
+        return [
+            Send("review_selected", {"reviewer": name, "state": state})
+            for name in state.selected_reviewers
+        ]
+
+    class ReviewerTask(TypedDict):
+        reviewer: str
+        state: ReviewState
+
+    async def review_selected(task: ReviewerTask) -> dict[str, object]:
+        name = task["reviewer"]
+        state = task["state"]
+        reviewer = reviewers[name]
+        if state.metadata is None:
+            raise RuntimeError("PR metadata was not loaded")
+        try:
+            result = await reviewer.ainvoke(
+                SpecialistReviewState(
+                    metadata=state.metadata,
+                    diff=state.diff,
+                    changed_files=state.changed_files,
+                )
+            )
+        except Exception as exc:
+            return {"reviewer_errors": [f"{name}: {type(exc).__name__}"]}
+        raw_findings = (
+            result.findings if isinstance(result, SpecialistReviewState) else result["findings"]
+        )
+        findings = [
+            item if isinstance(item, Finding) else Finding.model_validate(item)
+            for item in raw_findings
+        ]
+        return {"candidate_findings": findings}
 
     async def verify(state: ReviewState) -> dict[str, object]:
         if state.selected_reviewers and len(state.reviewer_errors) == len(state.selected_reviewers):
@@ -353,20 +385,15 @@ def build_review_graph(
 
     builder = StateGraph(ReviewState)
     builder.add_node("fetch_pull_request", fetch_pr)
-    builder.add_node("route_reviewers", route_reviewers)
-    review_nodes: list[str] = []
-    for name, reviewer in reviewers.items():
-        node_name = f"review_{name}"
-        review_nodes.append(node_name)
-        builder.add_node(node_name, make_review_node(name, reviewer))
+    builder.add_node("triage_review", triage_review)
+    builder.add_node("review_selected", review_selected, input_schema=ReviewerTask)
     builder.add_node("verify_findings", verify)
     if code_fixer is not None:
         builder.add_node("generate_code", generate_code)
     builder.add_edge(START, "fetch_pull_request")
-    builder.add_edge("fetch_pull_request", "route_reviewers")
-    for node_name in review_nodes:
-        builder.add_edge("route_reviewers", node_name)
-    builder.add_edge(review_nodes, "verify_findings")
+    builder.add_edge("fetch_pull_request", "triage_review")
+    builder.add_conditional_edges("triage_review", dispatch_reviewers)
+    builder.add_edge("review_selected", "verify_findings")
     if code_fixer is None:
         builder.add_edge("verify_findings", END)
     else:

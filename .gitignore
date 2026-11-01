@@ -8,3 +8,7 @@ __pycache__/
 dist/
 build/
 eval-report*.json
+evals
+reports
+samples
+docs

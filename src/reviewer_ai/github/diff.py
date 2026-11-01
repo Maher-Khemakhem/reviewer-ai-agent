@@ -18,7 +18,7 @@ def parse_changed_files(diff: str) -> list[ChangedFile]:
             current_file = None
             new_line = None
             continue
-        if raw_line.startswith("+++ "):
+        if raw_line.startswith("+++ ") and new_line is None:
             candidate = raw_line[4:].strip()
             if candidate == "/dev/null":
                 current_file = None
@@ -32,12 +32,12 @@ def parse_changed_files(diff: str) -> list[ChangedFile]:
             continue
         if current_file is None or new_line is None:
             continue
-        if raw_line.startswith("+") and not raw_line.startswith("+++"):
+        if raw_line.startswith("+"):
             files[current_file].append(
                 ChangedLine(file=current_file, line=new_line, content=raw_line[1:])
             )
             new_line += 1
-        elif raw_line.startswith("-") and not raw_line.startswith("---"):
+        elif raw_line.startswith("-"):
             continue
         elif raw_line.startswith("\\ No newline at end of file"):
             continue

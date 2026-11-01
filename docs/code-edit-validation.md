@@ -31,6 +31,34 @@ Retained edits include one of these statuses:
   `REVIEWER_MAX_SYNTAX_FILE_CHARS`.
 - `validation: "disabled"`: validation was explicitly disabled.
 
+The fixer automatically selects these source-code parsers by file extension:
+
+| Language | Tool |
+| --- | --- |
+| Python (`.py`, `.pyi`) | Standard-library `ast.parse` |
+| Java (`.java`) | Tree-sitter with the Java grammar |
+| C++ (source and header extensions) | Tree-sitter with the C++ grammar |
+
+JSON, YAML, and TOML also retain their existing parsers. Java/C++ edits are rejected
+when the complete edited file contains a Tree-sitter error node or a missing token,
+including a missing semicolon or closing brace. The tools run locally in memory;
+no JDK, C++ compiler, GitHub connection, or target-code execution is required for
+parsing.
+
+`passed` means syntax parsing succeeded. It does not prove the fix preserves
+behavior, resolves types/dependencies, or compiles. See
+[syntax-checking.md](syntax-checking.md) for grammar and preprocessing limitations.
+
 Unsupported languages retain the existing path/range/size checks but are not
-presented as parser-validated. Future Tree-sitter or compiler adapters can make
-more languages eligible for `passed` validation.
+presented as parser-validated. A tool failure also produces `unavailable` rather
+than `passed`.
+
+Try the three-language sample with the normal local review command:
+
+```powershell
+.\.venv\Scripts\python.exe -m reviewer_ai.cli folder .\samples\parser-review --output .\reports\parser-review.json
+```
+
+This uses the configured Groq model to review and propose fixes, then parses the
+complete edited files locally. To check only the original sample syntax without
+API calls, add `--offline`; that mode does not generate fixes.

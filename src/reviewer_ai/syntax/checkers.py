@@ -7,6 +7,7 @@ from pathlib import PurePosixPath
 import yaml
 
 from reviewer_ai.syntax.base import SyntaxChecker, SyntaxIssue
+from reviewer_ai.syntax.tree_sitter import CppSyntaxChecker, JavaSyntaxChecker
 
 
 def _line_from_position(source: str, position: int) -> int:
@@ -136,6 +137,8 @@ class SyntaxCheckerRegistry:
 DEFAULT_SYNTAX_CHECKERS = SyntaxCheckerRegistry(
     (
         PythonSyntaxChecker(),
+        JavaSyntaxChecker(),
+        CppSyntaxChecker(),
         JsonSyntaxChecker(),
         YamlSyntaxChecker(),
         TomlSyntaxChecker(),

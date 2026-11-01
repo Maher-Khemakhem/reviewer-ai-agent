@@ -1,5 +1,7 @@
 import logging
 
+import pytest
+
 from reviewer_ai.agents.specialists import CodeFixerLimits, CodeFixerOptions, build_code_fixer
 from reviewer_ai.domain.models import (
     ChangedFile,
@@ -291,6 +293,102 @@ async def test_code_fixer_clears_preexisting_unvalidated_test_edit() -> None:
     graph = build_code_fixer(
         analyzer,
         FakeContextReader(),
+        CodeFixerLimits(max_context_chars=2_000, max_edits=3, max_edit_lines=20),
+    )
+
+    result = await graph.ainvoke(_state([finding]))
+
+    assert result["findings"][0].code_edit is None
+
+
+@pytest.mark.parametrize(
+    ("path", "source", "valid", "invalid"),
+    [
+        (
+            "answer.py",
+            "def answer():\n    return 1\n",
+            "    return 42",
+            "    return (",
+        ),
+        (
+            "Answer.java",
+            "class Answer {\n    int answer() { return 1; }\n}\n",
+            "    int answer() { return 42; }",
+            "    int answer() { return 42 }",
+        ),
+        (
+            "answer.cpp",
+            "int answer() {\n    return 1;\n}\n",
+            "    return 42;",
+            "    return 42",
+        ),
+        (
+            "answer.hpp",
+            "inline int answer() {\n    return 1;\n}\n",
+            "    return 42;",
+            "    return 42",
+        ),
+    ],
+)
+@pytest.mark.parametrize("malformed", [False, True])
+async def test_fixer_validates_python_java_cpp_and_headers(
+    path: str, source: str, valid: str, invalid: str, malformed: bool
+) -> None:
+    finding = _finding(FindingCategory.CORRECTNESS).model_copy(
+        update={
+            "file": path,
+            "line": 2,
+            "title": "Incorrect return value",
+            "rationale": "The function must return 42 but currently returns 1.",
+            "suggested_fix": "Return 42.",
+        }
+    )
+    edit = CodeEdit(
+        file=path, start_line=2, end_line=2, replacement=invalid if malformed else valid
+    )
+    analyzer = FakeCodeAnalyzer(CodeFixOutput(fixes=[GeneratedFix(finding_index=0, edit=edit)]))
+    reader = FakeContextReader(source)
+    graph = build_code_fixer(
+        analyzer,
+        reader,
+        CodeFixerLimits(max_context_chars=2_000, max_edits=3, max_edit_lines=20),
+    )
+    state = _state([finding]).model_copy(
+        update={
+            "changed_files": [
+                ChangedFile(
+                    path=path,
+                    added_lines=(ChangedLine(file=path, line=2, content=source.splitlines()[1]),),
+                )
+            ],
+        }
+    )
+
+    result = await graph.ainvoke(state)
+
+    attached = result["findings"][0].code_edit
+    if malformed:
+        assert attached is None
+    else:
+        assert attached is not None
+        assert attached.validation == CodeEditValidation.PASSED
+        assert attached.replacement == valid
+    assert reader.content == source
+
+
+async def test_fixer_checks_surrounding_java_file_not_only_replacement() -> None:
+    path = "Answer.java"
+    source = "class Answer {\n    int answer() { return 1; }\n"  # Missing class brace.
+    finding = _finding().model_copy(update={"file": path, "line": 2})
+    edit = CodeEdit(
+        file=path,
+        start_line=2,
+        end_line=2,
+        replacement="    int answer() { return 42; }",
+    )
+    graph = build_code_fixer(
+        FakeCodeAnalyzer(CodeFixOutput(fixes=[GeneratedFix(finding_index=0, edit=edit)])),
+        FakeContextReader(source),
         CodeFixerLimits(max_context_chars=2_000, max_edits=3, max_edit_lines=20),
     )
 

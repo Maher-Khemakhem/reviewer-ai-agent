@@ -119,6 +119,11 @@ class ReviewOutput(BaseModel):
     findings: list[Finding] = Field(default_factory=list)
 
 
+class TriageOutput(BaseModel):
+    reviewers: list[str] = Field(default_factory=list)
+    rationale: dict[str, str] = Field(default_factory=dict)
+
+
 class BugReviewOutput(ReviewOutput):
     """Backward-compatible name for the original correctness-review output."""
 

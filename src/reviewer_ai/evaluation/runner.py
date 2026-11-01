@@ -17,6 +17,7 @@ from reviewer_ai.agents.specialists import (
     build_specialist_reviewer,
     build_syntax_reviewer,
 )
+from reviewer_ai.agents.triage import GroqTriageAnalyzer, TriageAnalyzer
 from reviewer_ai.config import Settings
 from reviewer_ai.domain.models import (
     Finding,
@@ -25,6 +26,7 @@ from reviewer_ai.domain.models import (
     PullRequestRef,
     ReviewOutput,
     Severity,
+    TriageOutput,
 )
 from reviewer_ai.domain.state import ReviewState
 from reviewer_ai.evaluation.models import (
@@ -112,6 +114,21 @@ class FakeEvalAnalyzer:
         return ReviewOutput(findings=findings)
 
 
+class FakeEvalTriageAnalyzer:
+    """Select the specialists represented by each labeled evaluation case."""
+
+    def __init__(self, case: EvalCase) -> None:
+        self._case = case
+
+    async def analyze(self, prompt: str) -> TriageOutput:
+        reviewers = (
+            finding.category.value for finding in self._case.expected_findings
+        )
+        return TriageOutput(
+            reviewers=list(dict.fromkeys(reviewers))
+        )
+
+
 @dataclass
 class UsageAccumulator:
     input_tokens: int = 0
@@ -125,6 +142,19 @@ class MeteredAnalyzer:
         self._usage = usage
 
     async def analyze(self, prompt: str) -> ReviewOutput:
+        output = await self._delegate.analyze(prompt)
+        self._usage.input_tokens += math.ceil(len(prompt) / 4)
+        self._usage.output_tokens += math.ceil(len(output.model_dump_json()) / 4)
+        self._usage.model_calls += 1
+        return output
+
+
+class MeteredTriageAnalyzer:
+    def __init__(self, delegate: TriageAnalyzer, usage: UsageAccumulator) -> None:
+        self._delegate = delegate
+        self._usage = usage
+
+    async def analyze(self, prompt: str) -> TriageOutput:
         output = await self._delegate.analyze(prompt)
         self._usage.input_tokens += math.ceil(len(prompt) / 4)
         self._usage.output_tokens += math.ceil(len(output.model_dump_json()) / 4)
@@ -172,7 +202,12 @@ def _match_findings(
     return pairs, unmatched_expected, unmatched_predicted
 
 
-def _build_graph(settings: Settings, case: EvalCase, analyzer: ReviewAnalyzer):
+def _build_graph(
+    settings: Settings,
+    case: EvalCase,
+    analyzer: ReviewAnalyzer,
+    triage_analyzer: TriageAnalyzer,
+):
     context_reader = InMemoryFileContextReader(case)
     reviewer_limits = SpecialistReviewerLimits(
         max_changed_files=settings.max_changed_files,
@@ -205,6 +240,7 @@ def _build_graph(settings: Settings, case: EvalCase, analyzer: ReviewAnalyzer):
             max_diff_chars=settings.max_diff_chars,
             max_findings=settings.max_findings,
         ),
+        triage_analyzer=triage_analyzer,
     )
 
 
@@ -228,6 +264,14 @@ async def run_evaluation(
             model=settings.model,
         )
     )
+    real_triage_analyzer = (
+        None
+        if fake
+        else GroqTriageAnalyzer(
+            api_key=settings.require_groq_api_key(),
+            model=settings.model,
+        )
+    )
     case_results: list[EvalCaseResult] = []
     total_tp = total_fp = total_fn = 0
     specialist_counts = {category: [0, 0, 0] for category in FindingCategory}
@@ -236,11 +280,15 @@ async def run_evaluation(
     for index, case in enumerate(cases, start=1):
         if fake:
             delegate: ReviewAnalyzer = FakeEvalAnalyzer(case)
+            triage_delegate: TriageAnalyzer = FakeEvalTriageAnalyzer(case)
         else:
             assert real_analyzer is not None
+            assert real_triage_analyzer is not None
             delegate = real_analyzer
+            triage_delegate = real_triage_analyzer
         analyzer = MeteredAnalyzer(delegate, usage)
-        graph = _build_graph(settings, case, analyzer)
+        triage_analyzer = MeteredTriageAnalyzer(triage_delegate, usage)
+        graph = _build_graph(settings, case, analyzer, triage_analyzer)
         pr = PullRequestRef(owner="evaluation", repo="dataset", number=index)
         started = time.perf_counter()
         error: str | None = None

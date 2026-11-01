@@ -38,7 +38,7 @@ async def test_fake_evaluation_runs_full_graph_offline() -> None:
     assert report.totals.precision == 1
     assert report.totals.recall == 1
     assert report.totals.clean_case_false_positive_rate == 0
-    assert report.usage.model_calls > 0
+    assert report.usage.model_calls > 30
     assert all(result.error is None for result in report.cases)
 
 

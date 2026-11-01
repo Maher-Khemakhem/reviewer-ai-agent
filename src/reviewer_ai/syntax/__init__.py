@@ -7,9 +7,12 @@ from reviewer_ai.syntax.checkers import (
     TomlSyntaxChecker,
     YamlSyntaxChecker,
 )
+from reviewer_ai.syntax.tree_sitter import CppSyntaxChecker, JavaSyntaxChecker
 
 __all__ = [
     "DEFAULT_SYNTAX_CHECKERS",
+    "CppSyntaxChecker",
+    "JavaSyntaxChecker",
     "JsonSyntaxChecker",
     "PythonSyntaxChecker",
     "SyntaxChecker",

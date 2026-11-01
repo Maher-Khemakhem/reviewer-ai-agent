@@ -14,6 +14,7 @@ from reviewer_ai.agents.specialists import (
     build_specialist_reviewer,
     build_syntax_reviewer,
 )
+from reviewer_ai.agents.triage import GroqTriageAnalyzer
 from reviewer_ai.config import Settings
 from reviewer_ai.domain.models import ChangedFile, Finding, PullRequestRef
 from reviewer_ai.domain.state import ReviewState
@@ -40,6 +41,10 @@ async def review_pull_request_result(
     settings: Settings, pr: PullRequestRef, *, github_token: str | None = None
 ) -> ReviewResult:
     analyzer = GroqReviewAnalyzer(
+        api_key=settings.require_groq_api_key(),
+        model=settings.model,
+    )
+    triage_analyzer = GroqTriageAnalyzer(
         api_key=settings.require_groq_api_key(),
         model=settings.model,
     )
@@ -101,6 +106,7 @@ async def review_pull_request_result(
                 max_findings=settings.max_findings,
             ),
             code_fixer=code_fixer,
+            triage_analyzer=triage_analyzer,
         )
         result = await asyncio.wait_for(
             graph.ainvoke(
@@ -119,6 +125,13 @@ async def review_pull_request_result(
     )
     if reviewer_errors:
         logger.warning("Review completed with failed specialists: %s", ", ".join(reviewer_errors))
+    triage_errors = (
+        result.triage_errors
+        if isinstance(result, ReviewState)
+        else result.get("triage_errors", [])
+    )
+    if triage_errors:
+        logger.warning("Triage completed with fallback routing: %s", ", ".join(triage_errors))
     raw_findings = result.findings if isinstance(result, ReviewState) else result["findings"]
     findings = [
         item if isinstance(item, Finding) else Finding.model_validate(item) for item in raw_findings

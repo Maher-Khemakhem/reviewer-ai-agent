@@ -40,3 +40,22 @@ def test_parse_changed_files_handles_deleted_file() -> None:
 """
 
     assert parse_changed_files(diff) == []
+
+
+def test_added_increment_expression_is_not_a_file_header() -> None:
+    diff = """diff --git a/main.cpp b/main.cpp
+--- /dev/null
++++ b/main.cpp
+@@ -0,0 +1,3 @@
++++counter;
++++ expression;
++return counter;
+"""
+    changed = parse_changed_files(diff)
+
+    assert len(changed) == 1
+    assert [(line.line, line.content) for line in changed[0].added_lines] == [
+        (1, "++counter;"),
+        (2, "++ expression;"),
+        (3, "return counter;"),
+    ]

@@ -11,9 +11,11 @@ from rich.table import Table
 from reviewer_ai.config import Settings, get_settings
 from reviewer_ai.domain.models import Finding, PullRequestRef
 from reviewer_ai.evaluation.models import EvalComparison, EvalReport
+from reviewer_ai.local import LocalAgent
 
-app = typer.Typer(no_args_is_help=True, help="Precision-first AI pull request reviewer.")
+app = typer.Typer(no_args_is_help=True, help="Review local code folders or GitHub pull requests.")
 console = Console()
+error_console = Console(stderr=True)
 
 
 @dataclass(frozen=True)
@@ -152,16 +154,137 @@ def review(
         pr = PullRequestRef.parse(repository, pr_number)
         result = asyncio.run(_run_review(get_settings(), pr))
     except (ValueError, RuntimeError, TimeoutError) as exc:
-        console.print(f"[red]Review failed:[/red] {exc}", stderr=True)
+        error_console.print(f"[red]Review failed:[/red] {exc}")
         raise typer.Exit(code=1) from exc
     if result.posting_warning:
-        console.print(f"[yellow]{result.posting_warning}[/yellow]", stderr=True)
+        error_console.print(f"[yellow]{result.posting_warning}[/yellow]")
     if json_output:
         console.print(
             json.dumps([item.model_dump(mode="json") for item in result.findings], indent=2)
         )
     else:
         _render(result.findings)
+
+
+@app.command("folder")
+def review_local_folder(
+    folder: Annotated[
+        Path,
+        typer.Argument(exists=True, file_okay=False, readable=True, help="Code folder to review."),
+    ],
+    offline: Annotated[
+        bool,
+        typer.Option("--offline", help="Run supported syntax parsers only, without API calls."),
+    ] = False,
+    agent: Annotated[
+        LocalAgent | None, typer.Option("--agent", help="Run only this review specialist.")
+    ] = None,
+    no_fixes: Annotated[
+        bool, typer.Option("--no-fixes", help="Review without generating replacement code.")
+    ] = False,
+    max_files: Annotated[
+        int, typer.Option("--max-files", min=1, max=1000, help="Maximum source files to load.")
+    ] = 100,
+    output: Annotated[
+        Path | None, typer.Option("--output", help="Save the review report as JSON.")
+    ] = None,
+    json_output: Annotated[
+        bool, typer.Option("--json", help="Print the complete machine-readable report.")
+    ] = False,
+) -> None:
+    """Review a local folder through the agents, without a PR or GitHub token."""
+
+    from reviewer_ai.folder import load_folder, review_folder
+
+    try:
+        settings = get_settings()
+        snapshot = load_folder(
+            folder, max_files=max_files, max_file_chars=settings.max_syntax_file_chars
+        )
+        if (
+            output is not None
+            and output.exists()
+            and output.resolve().is_relative_to(snapshot.root)
+        ):
+            raise ValueError(
+                "Report output cannot overwrite an existing file in the reviewed folder"
+            )
+        report = asyncio.run(
+            review_folder(
+                snapshot, settings, offline=offline, agent=agent, generate_fixes=not no_fixes
+            )
+        )
+        serialized = report.model_dump_json(indent=2)
+        if output is not None:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(serialized + "\n", encoding="utf-8")
+    except (OSError, ValueError, RuntimeError, TimeoutError) as exc:
+        message = str(exc) or (
+            "Review timed out" if isinstance(exc, TimeoutError) else type(exc).__name__
+        )
+        error_console.print(f"[red]Local folder review failed:[/red] {message}")
+        raise typer.Exit(code=1) from exc
+    for path, reason in report.skipped_files.items():
+        error_console.print(f"Skipped {path}: {reason}", markup=False)
+    for error in report.reviewer_errors:
+        error_console.print(f"Reviewer warning: {error}", markup=False)
+    if json_output:
+        typer.echo(serialized)
+    else:
+        console.print(
+            f"Reviewed {len(report.reviewed_files)} file(s) "
+            f"in {report.batches_reviewed} batch(es). "
+            f"Agents: {', '.join(report.selected_reviewers)}",
+            markup=False,
+        )
+        if offline:
+            console.print("Offline mode checks syntax only; AI review and code fixes were skipped.")
+        _render(report.findings)
+        if output is not None:
+            console.print(f"JSON report: {output}", markup=False)
+
+
+@app.command("agent")
+def run_agent(
+    agent: Annotated[LocalAgent, typer.Argument(help="Run only this agent.")],
+    fixture: Annotated[
+        Path,
+        typer.Option("--fixture", help="JSON with diff, full files, and optional input findings."),
+    ],
+    response: Annotated[
+        Path | None,
+        typer.Option("--response", help="Replay a saved model response without API calls."),
+    ] = None,
+    output: Annotated[
+        Path | None,
+        typer.Option("--output", help="Save final findings as JSON."),
+    ] = None,
+    json_output: Annotated[
+        bool,
+        typer.Option("--json", help="Print machine-readable JSON."),
+    ] = False,
+) -> None:
+    """Run one agent locally, without a pull request or GitHub connection."""
+
+    from reviewer_ai.local import load_fixture, run_local_agent
+
+    try:
+        findings = asyncio.run(
+            run_local_agent(agent, load_fixture(fixture), get_settings(), response=response)
+        )
+        serialized = json.dumps([item.model_dump(mode="json") for item in findings], indent=2)
+        if output is not None:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(serialized + "\n", encoding="utf-8")
+    except (OSError, ValueError, RuntimeError, TimeoutError) as exc:
+        error_console.print(f"[red]Local agent failed:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    if json_output:
+        typer.echo(serialized)
+    else:
+        _render(findings)
+        if output is not None:
+            console.print(f"JSON findings: {output}")
 
 
 @app.command("eval")
@@ -211,7 +334,7 @@ def evaluate(
         write_report(output, report)
         comparison = compare_reports(report, load_report(compare)) if compare else None
     except (OSError, ValueError, RuntimeError, TimeoutError) as exc:
-        console.print(f"[red]Evaluation failed:[/red] {exc}", stderr=True)
+        error_console.print(f"[red]Evaluation failed:[/red] {exc}")
         raise typer.Exit(code=1) from exc
 
     _render_eval_report(report)

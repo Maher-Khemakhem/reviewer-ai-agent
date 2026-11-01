@@ -46,10 +46,11 @@ For each run, the application performs these steps:
    If MCP still does not return a unified diff, the same read-only token retrieves it through
    GitHub's REST API.
 4. The diff parser records every changed file and its new-side added lines.
-5. The LangGraph router selects only the specialists relevant to the changed paths and diff.
+5. A structured triage agent selects specialists relevant to the changed paths and diff. If
+   triage is unavailable, the deterministic path/diff router is used as a fallback.
 6. Selected specialists run concurrently. They share a cache when loading full file context,
    so a file is fetched only once per run.
-7. Python, JSON, YAML, and TOML files are checked with deterministic parsers. Other selected
+7. Python, Java, C++, JSON, YAML, and TOML files are checked with deterministic parsers. Other selected
    source files use the configured Groq model as a syntax fallback.
 8. The remaining specialists ask the configured Groq model for schema-constrained findings.
 9. Local validation rejects weak findings and findings that do not point to an actual added
@@ -62,6 +63,32 @@ For each run, the application performs these steps:
 13. When `REVIEWER_POST_COMMENTS=true`, a separate write-scoped token posts one non-blocking PR
     review. Valid contiguous edits on added lines are rendered as GitHub suggestion blocks.
 
+## Browser dashboard
+
+The project includes a local control room for running and inspecting both review modes:
+
+```powershell
+uv run reviewer-dashboard
+```
+
+If `uv` is not installed on Windows, run the dashboard directly from the project virtual
+environment:
+
+```powershell
+.\.venv\Scripts\python.exe -m reviewer_ai.dashboard
+```
+
+Open [http://127.0.0.1:8090](http://127.0.0.1:8090). The dashboard can:
+
+- start an AI or parser-only review of a local folder;
+- start a GitHub pull-request review using the same environment configuration as the CLI;
+- show queued, running, completed, and failed jobs;
+- inspect verified findings, suggested fixes, and generated in-memory edits; and
+- display `eval-report.json` metrics when that report exists in the project root.
+
+The server binds to loopback only and never accepts API keys from the browser. It does not write
+reviewed source files or apply generated fixes.
+
 One specialist may fail without stopping the other specialists. The run fails when every
 selected specialist fails. Partial failures are written as warnings in the workflow log.
 
@@ -70,7 +97,7 @@ selected specialist fails. Partial failures are written as warnings in the workf
 | Specialist | Responsibility | When it is selected |
 | --- | --- | --- |
 | `correctness` | Concrete runtime and logic defects | Any PR with added lines |
-| `syntax` | Deterministic parsing for Python, JSON, YAML, and TOML; model fallback for other languages | Source-like files, including unfamiliar source extensions |
+| `syntax` | Deterministic parsing for Python, Java, C++, JSON, YAML, and TOML; model fallback for other languages | Source-like files, including unfamiliar source extensions |
 | `security` | Concrete exploitable weaknesses with an attacker-controlled path | Code/configuration changes or security-related signals |
 | `tests` | Important changed behavior without a corresponding test | Production source-code changes |
 | `performance` | Concrete regressions such as repeated, blocking, or poorly scaling work | Production code containing performance-related signals |
@@ -137,7 +164,8 @@ For a verified, fixable finding, the code fixer can attach a `code_edit`:
 The edit is an inclusive line range plus exact replacement source code. It is still only a
 proposal in the JSON result. Before returning it, the application applies the edit to an
 in-memory copy of the complete file and reruns the registered deterministic syntax checker. The
-application never applies or commits the edit to the repository. See
+application never applies or commits the edit to the repository. Python uses `ast.parse`;
+Java and C++ use pinned Tree-sitter grammars to reject malformed generated edits. See
 [code-edit validation](docs/code-edit-validation.md).
 
 Edits embedded directly in a specialist model response are discarded. Only the dedicated
@@ -299,6 +327,42 @@ with the same privileged job.
 See [the detailed GitHub Actions setup](docs/github-actions.md) for the two-repository and private
 access configuration. See [GitHub review posting](docs/github-posting.md) for idempotency,
 fallback behavior, and the security tradeoff.
+
+## Review a local folder without GitHub
+
+Try the included sample offline:
+
+```powershell
+.\.venv\Scripts\python.exe -m reviewer_ai.cli folder .\samples\local-review --offline --output .\reports\local-folder.json
+```
+
+For a full AI review, set only `GROQ_API_KEY` in `.env` and pass your code folder:
+
+```powershell
+.\.venv\Scripts\python.exe -m reviewer_ai.cli folder "C:\path\to\your-project" --output .\reports\my-project.json
+```
+
+This runs the existing multi-agent graph on a local source snapshot. No pull
+request or GitHub token is needed. Source files remain unchanged; generated fixes
+are suggestions in the report. Offline mode runs supported syntax parsers only.
+Use `--agent security` to select a specialist, `--no-fixes` to skip code
+generation, and `--json` for a machine-readable report. See
+[local folder reviews](docs/local-folders.md) for batching, limits, and exclusions.
+
+## Develop one agent locally without a pull request
+
+Start with the code fixer using a local fixture and saved model response:
+
+```powershell
+.\.venv\Scripts\python.exe -m reviewer_ai.cli agent code-fixer --fixture evals/local/code-fixer.json --response evals/local/code-fixer-response.json --json
+```
+
+This runs the real fixer subgraph offline. Omit `--response` to use Groq with
+`GROQ_API_KEY` from `.env`. The command runs only the selected agent, validates
+edits in memory, and returns findings without contacting GitHub. Available agents:
+`code-fixer`, `correctness`, `syntax`, `security`, `tests`, and `performance`.
+See [local agent development](docs/local-agents.md) for fixtures, focused tests,
+and IDE debugging.
 
 ## Review a pull request locally
 

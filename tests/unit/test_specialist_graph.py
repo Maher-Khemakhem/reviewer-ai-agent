@@ -17,6 +17,7 @@ from reviewer_ai.domain.models import (
     PullRequestRef,
     ReviewOutput,
     Severity,
+    TriageOutput,
 )
 from reviewer_ai.domain.state import CodeFixState, SpecialistReviewState
 from reviewer_ai.graph.workflow import (
@@ -72,6 +73,16 @@ class FakeReviewer:
         if self.fail:
             raise RuntimeError("provider unavailable")
         return {"findings": self.findings}
+
+
+class FakeTriage:
+    def __init__(self, reviewers: list[str]) -> None:
+        self.reviewers = reviewers
+        self.calls = 0
+
+    async def analyze(self, prompt: str) -> TriageOutput:
+        self.calls += 1
+        return TriageOutput(reviewers=self.reviewers)
 
 
 class FakeCodeFixer:
@@ -287,10 +298,18 @@ async def test_parent_graph_runs_reviewers_and_isolates_one_failure() -> None:
     correctness = FakeReviewer([correctness_finding])
     security = FakeReviewer(fail=True)
     tests = FakeReviewer([tests_finding])
+    performance = FakeReviewer([_finding(category=FindingCategory.PERFORMANCE)])
+    triage = FakeTriage(["correctness", "security", "tests"])
     graph = build_review_graph(
         FakePullRequestReader(),
-        {"correctness": correctness, "security": security, "tests": tests},
+        {
+            "correctness": correctness,
+            "security": security,
+            "tests": tests,
+            "performance": performance,
+        },
         ReviewLimits(max_diff_chars=5_000, max_findings=5),
+        triage_analyzer=triage,
     )
 
     result = await graph.ainvoke(
@@ -302,6 +321,8 @@ async def test_parent_graph_runs_reviewers_and_isolates_one_failure() -> None:
     assert result["findings"] == [correctness_finding, tests_finding]
     assert result["reviewer_errors"] == ["security: RuntimeError"]
     assert correctness.calls == security.calls == tests.calls == 1
+    assert performance.calls == 0
+    assert triage.calls == 1
 
 
 async def test_parent_graph_fails_instead_of_reporting_clean_when_all_reviewers_fail() -> None:

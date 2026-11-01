@@ -23,6 +23,7 @@ from reviewer_ai.agents.specialists.syntax import (
     build_syntax_reviewer,
 )
 from reviewer_ai.agents.specialists.test_coverage import SPEC as TESTS
+from reviewer_ai.agents.triage import GroqTriageAnalyzer, TriageAnalyzer
 
 SPECIALISTS: dict[str, SpecialistSpec] = {
     spec.name: spec for spec in (CORRECTNESS, SYNTAX, SECURITY, TESTS, PERFORMANCE)
@@ -40,10 +41,12 @@ __all__ = [
     "CodeFixerOptions",
     "GroqCodeFixAnalyzer",
     "GroqReviewAnalyzer",
+    "GroqTriageAnalyzer",
     "ReviewAnalyzer",
     "SpecialistReviewerLimits",
     "SpecialistSpec",
     "SyntaxReviewerOptions",
+    "TriageAnalyzer",
     "build_code_fixer",
     "build_specialist_reviewer",
     "build_syntax_reviewer",

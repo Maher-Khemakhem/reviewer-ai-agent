@@ -18,6 +18,7 @@ class ReviewState(BaseModel):
     diff: str = ""
     changed_files: list[ChangedFile] = Field(default_factory=list)
     selected_reviewers: list[str] = Field(default_factory=list)
+    triage_errors: Annotated[list[str], operator.add] = Field(default_factory=list)
     candidate_findings: Annotated[list[Finding], operator.add] = Field(default_factory=list)
     reviewer_errors: Annotated[list[str], operator.add] = Field(default_factory=list)
     findings: list[Finding] = Field(default_factory=list)
