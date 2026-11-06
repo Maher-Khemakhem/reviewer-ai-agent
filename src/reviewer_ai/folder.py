@@ -265,6 +265,7 @@ async def review_folder(
         build_code_fixer,
         build_specialist_reviewer,
         build_syntax_reviewer,
+        ruff_correctness_findings,
     )
     from reviewer_ai.agents.triage import GroqTriageAnalyzer
     from reviewer_ai.domain.state import ReviewState
@@ -322,7 +323,11 @@ async def review_folder(
             )
         else:
             reviewers[name] = build_specialist_reviewer(
-                analyzer, context_reader, limits, SPECIALISTS[name]
+                analyzer,
+                context_reader,
+                limits,
+                SPECIALISTS[name],
+                static_reviewer=ruff_correctness_findings if name == "correctness" else None,
             )
     fixer = None
     if not offline and generate_fixes:

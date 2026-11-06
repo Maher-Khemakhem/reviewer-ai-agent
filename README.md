@@ -4,9 +4,82 @@ Reviewer AI Agent is a code-read-only, multi-agent pull-request reviewer built w
 GitHub MCP, and Groq. It reads a real GitHub pull request, routes the change to relevant
 specialists, verifies their findings, and optionally generates exact replacement code.
 
-The reviewer always prints structured JSON in the GitHub Actions log. It can also post a
-non-blocking GitHub review with inline comments when that behavior is explicitly enabled. It
-never commits generated code or modifies the target repository.
+The reviewer prints structured JSON in the GitHub Actions log. Automatic GitHub comments are
+disabled in the recommended workflow, and the reviewer never commits generated code or modifies
+the target repository.
+
+## Quick start: GitHub Actions
+
+The recommended way to use Reviewer AI in another repository is as a reusable GitHub
+Action. The action reads the pull request diff and selected files; it does not check out
+or execute code from the pull request.
+
+### 1. Add the required repository secrets
+
+In the repository where you want reviews, open **Settings -> Secrets and variables ->
+Actions** and add:
+
+| Secret | Purpose |
+| --- | --- |
+| `GROQ_API_KEY` | Sends review requests to the configured Groq model |
+| `REVIEWER_GITHUB_TOKEN` | Fine-grained token with **Contents: read** and **Pull requests: read** |
+
+The token should be limited to the target repository. Never put either secret directly
+in a workflow file or commit a `.env` file.
+
+### 2. Add the workflow
+
+Create `.github/workflows/review-pull-request.yml` in the target repository:
+
+```yaml
+name: Review pull request
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: reviewer-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    if: github.event.action == 'ready_for_review' || github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Review pull request
+        uses: Maher-Khemakhem/reviewer-ai-agent@main
+        with:
+          repository: ${{ github.repository }}
+          pr-number: ${{ github.event.pull_request.number }}
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.REVIEWER_GITHUB_TOKEN }}
+```
+
+Replace `@main` with a release tag such as `@v4`, or preferably the full release
+commit SHA, after choosing a stable version. If this action repository is private,
+allow the target repository to use it under the action repository's **Settings ->
+Actions -> General -> Access** page.
+
+### 3. Open a pull request
+
+After the workflow is merged into the target repository's default branch, open or
+update a pull request. The workflow prints JSON findings in the Actions log and does
+not post comments to GitHub.
+
+Keep this workflow on `pull_request_target`: it provides secrets without executing
+untrusted pull-request code. Do not add a checkout or a step that runs files from
+the pull-request branch.
+
+For private repositories, token details, versioning, and the complete security model,
+see [Automatic GitHub review](#automatic-github-review) and the
+[detailed GitHub Actions setup](docs/github-actions.md).
 
 ## How the application works
 
@@ -89,6 +162,9 @@ Open [http://127.0.0.1:8090](http://127.0.0.1:8090). The dashboard can:
 The server binds to loopback only and never accepts API keys from the browser. It does not write
 reviewed source files or apply generated fixes.
 
+The exact architecture of each specialist is documented separately in
+[docs/specialist/](docs/specialist/).
+
 One specialist may fail without stopping the other specialists. The run fails when every
 selected specialist fails. Partial failures are written as warnings in the workflow log.
 
@@ -96,7 +172,7 @@ selected specialist fails. Partial failures are written as warnings in the workf
 
 | Specialist | Responsibility | When it is selected |
 | --- | --- | --- |
-| `correctness` | Concrete runtime and logic defects | Any PR with added lines |
+| `correctness` | Concrete runtime and logic defects, plus Ruff's bug-focused Python rules (`F821`, `F823`, `F811`) | Any PR with added lines |
 | `syntax` | Deterministic parsing for Python, Java, C++, JSON, YAML, and TOML; model fallback for other languages | Source-like files, including unfamiliar source extensions |
 | `security` | Concrete exploitable weaknesses with an attacker-controlled path | Code/configuration changes or security-related signals |
 | `tests` | Important changed behavior without a corresponding test | Production source-code changes |
@@ -200,8 +276,6 @@ failed deterministic syntax validation.
 - A fine-grained GitHub token used only for reading the target repository:
   - Contents: read
   - Pull requests: read
-- When PR posting is enabled, GitHub's short-lived workflow token with Pull requests: write
-
 The default model is `openai/gpt-oss-120b` through Groq's free API plan. Provider, model, token
 budgets, context limits, and timeouts are configuration rather than hard-coded behavior. Free-tier
 limits can change; check Groq's current limits before a demo.
@@ -262,9 +336,8 @@ repository secret**. Create this secret:
 | `REVIEWER_GITHUB_TOKEN` | The fine-grained token created above | Read-only GitHub MCP access |
 | `GROQ_API_KEY` | Your Groq API key | Model requests |
 
-You do not create `REVIEWER_POST_TOKEN` manually in this setup. The workflow assigns GitHub's
-temporary `${{ github.token }}` to that environment variable for posting comments. This keeps
-the read-only MCP credential separate from the write-capable posting credential.
+The recommended setup does not create or pass a posting token. This keeps the workflow
+read-only and prevents the reviewer from creating GitHub comments.
 
 ### 2. Add the target workflow
 
@@ -281,7 +354,7 @@ on:
 
 permissions:
   contents: read
-  pull-requests: write
+  pull-requests: read
 
 concurrency:
   group: reviewer-${{ github.event.pull_request.number }}
@@ -298,11 +371,9 @@ jobs:
         with:
           repository: ${{ github.repository }}
           pr-number: ${{ github.event.pull_request.number }}
-          post-comments: "true"
         env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           GITHUB_TOKEN: ${{ secrets.REVIEWER_GITHUB_TOKEN }}
-          REVIEWER_POST_TOKEN: ${{ github.token }}
 ```
 
 The permissions block gives the temporary `${{ github.token }}` permission to post the review.

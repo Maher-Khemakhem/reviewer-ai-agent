@@ -13,6 +13,7 @@ from reviewer_ai.agents.specialists import (
     build_code_fixer,
     build_specialist_reviewer,
     build_syntax_reviewer,
+    ruff_correctness_findings,
 )
 from reviewer_ai.agents.triage import GroqTriageAnalyzer
 from reviewer_ai.config import Settings
@@ -84,6 +85,7 @@ async def review_pull_request_result(
                     context_reader,
                     reviewer_limits,
                     spec,
+                    static_reviewer=ruff_correctness_findings if name == "correctness" else None,
                 )
         code_fixer = build_code_fixer(
             code_analyzer,

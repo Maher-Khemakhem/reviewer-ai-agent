@@ -8,7 +8,7 @@ on:
 
 permissions:
   contents: read
-  pull-requests: write
+  pull-requests: read
 
 concurrency:
   group: reviewer-${{ github.event.pull_request.number }}
@@ -25,10 +25,8 @@ jobs:
         with:
           repository: ${{ github.repository }}
           pr-number: ${{ github.event.pull_request.number }}
-          post-comments: "true"
           # Temporary diagnostics only: this prints changed source code in Actions logs.
           # log-diff: "true"
         env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           GITHUB_TOKEN: ${{ secrets.REVIEWER_GITHUB_TOKEN }}
-          REVIEWER_POST_TOKEN: ${{ github.token }}

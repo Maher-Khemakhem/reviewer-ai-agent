@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -52,6 +53,9 @@ class SpecialistReviewerLimits:
     max_changed_files: int
     max_context_chars: int
     max_findings: int
+
+
+StaticReviewer = Callable[[SpecialistReviewState], Awaitable[list[Finding]]]
 
 
 def build_review_prompt(
@@ -130,6 +134,7 @@ def build_specialist_reviewer(
     context_reader: FileContextReader,
     limits: SpecialistReviewerLimits,
     spec: SpecialistSpec,
+    static_reviewer: StaticReviewer | None = None,
 ):
     """Compile one read-only specialist subgraph."""
 
@@ -157,8 +162,12 @@ def build_specialist_reviewer(
 
     async def review(state: SpecialistReviewState) -> dict[str, list[Finding]]:
         output = await analyzer.analyze(build_review_prompt(state, spec, limits.max_findings))
+        findings: list[Finding] = []
+        if static_reviewer is not None:
+            findings.extend(await static_reviewer(state))
+        findings.extend(validate_model_findings(output, state, spec, limits.max_findings))
         return {
-            "findings": validate_model_findings(output, state, spec, limits.max_findings),
+            "findings": findings[: limits.max_findings],
         }
 
     builder = StateGraph(SpecialistReviewState)

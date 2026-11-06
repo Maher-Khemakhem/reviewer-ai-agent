@@ -1,8 +1,12 @@
 # GitHub review posting
 
-Pull-request posting is opt-in. The default `REVIEWER_POST_COMMENTS=false`
-keeps the application fully read-only and prints findings only in the Actions
-log.
+GitHub review posting is disabled in the recommended workflows. They request
+read-only permissions and print findings only in the Actions log, so they do
+not create comments.
+
+The application still contains the opt-in posting implementation for controlled
+experiments. Do not enable it in production workflows unless you have explicitly
+reviewed the required write permission and its security implications.
 
 To enable posting in the composite action, set:
 

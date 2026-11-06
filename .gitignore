@@ -12,3 +12,7 @@ evals
 reports
 samples
 docs
+!docs/
+docs/*
+docs/specialist/
+!docs/specialist/**

@@ -57,8 +57,7 @@ Actions** and create:
 
 No webhook endpoint, public tunnel, GitHub App, queue, or always-on machine is
 required. Findings are always printed as JSON in the target repository's
-**Review pull request** workflow log. The example also enables a non-blocking
-GitHub review with inline comments; see [github-posting.md](github-posting.md).
+**Review pull request** workflow log. The example does not post GitHub comments.
 
 For temporary diff diagnostics, add `log-diff: "true"` under the action's
 `with:` block. The log identifies the source and prints either the GitHub MCP
@@ -91,10 +90,9 @@ Keep that boundary intact: do not add a checkout of the pull request's head or
 merge commit, and do not add a step that executes files supplied by the pull
 request.
 
-The example grants `pull-requests: write` to GitHub's short-lived workflow
-token and passes it as `REVIEWER_POST_TOKEN`. It passes the distinct,
-read-only `REVIEWER_GITHUB_TOKEN` to MCP. Never replace the MCP token with the
-write-capable posting token.
+The example uses only the distinct, read-only `REVIEWER_GITHUB_TOKEN` for MCP
+access. It does not grant write permission or pass a posting token, so the
+workflow cannot create GitHub comments.
 
 For a public target repository, confirm that its GitHub Actions event policy
 permits `pull_request_target`. GitHub documents the current default policy and

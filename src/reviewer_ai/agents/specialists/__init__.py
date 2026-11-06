@@ -12,7 +12,10 @@ from reviewer_ai.agents.specialists.code_fixer import (
     GroqCodeFixAnalyzer,
     build_code_fixer,
 )
-from reviewer_ai.agents.specialists.correctness import SPEC as CORRECTNESS
+from reviewer_ai.agents.specialists.correctness import (
+    SPEC as CORRECTNESS,
+    ruff_correctness_findings,
+)
 from reviewer_ai.agents.specialists.performance import SPEC as PERFORMANCE
 from reviewer_ai.agents.specialists.security import SPEC as SECURITY
 from reviewer_ai.agents.specialists.syntax import (
@@ -50,4 +53,5 @@ __all__ = [
     "build_code_fixer",
     "build_specialist_reviewer",
     "build_syntax_reviewer",
+    "ruff_correctness_findings",
 ]
