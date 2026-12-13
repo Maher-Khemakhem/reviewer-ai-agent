@@ -6,7 +6,6 @@ import time
 
 from reviewer_ai.config import Settings
 from reviewer_ai.domain.models import PullRequestRef
-from reviewer_ai.github.app_auth import GitHubAppAuth
 from reviewer_ai.service import review_pull_request
 from reviewer_ai.webhook.queue import ReviewQueue
 from reviewer_ai.webhook.settings import WorkerSettings, check_repository
@@ -19,17 +18,16 @@ def run_worker() -> None:
     if not groq_key:
         raise SystemExit("Groq API key file is empty")
     settings = Settings(GROQ_API_KEY=groq_key)
-    auth = GitHubAppAuth(
-        app_id=worker_settings.github_app_id,
-        private_key_path=worker_settings.github_app_private_key_file,
-    )
 
-    def review(repo: str, pr_number: int, installation_id: int) -> str:
+    def review(repo: str, pr_number: int, installation_id: int | None) -> str:
         if repo.casefold() != worker_settings.reviewer_repository.casefold():
             raise ValueError("Queued repository is not allowed")
-        token = auth.installation_token(installation_id, repo)
         findings = asyncio.run(
-            review_pull_request(settings, PullRequestRef.parse(repo, pr_number), github_token=token)
+            review_pull_request(
+                settings,
+                PullRequestRef.parse(repo, pr_number),
+                github_token=worker_settings.github_token,
+            )
         )
         result = {
             "repository": repo,
@@ -37,7 +35,7 @@ def run_worker() -> None:
             "findings": [finding.model_dump(mode="json") for finding in findings],
         }
         output = json.dumps(result, ensure_ascii=False)
-        for value in (settings.require_groq_api_key(), token):
+        for value in (settings.require_groq_api_key(), worker_settings.github_token):
             output = output.replace(value, "[REDACTED]")
         return output
 

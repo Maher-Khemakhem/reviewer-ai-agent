@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import sqlite3
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -116,6 +118,36 @@ def _load_evaluation_report() -> dict[str, Any] | None:
         return None
 
 
+def _load_webhook_reviews(database: Path) -> list[dict[str, Any]]:
+    if not database.is_file():
+        return []
+    with sqlite3.connect(database) as connection:
+        rows = connection.execute(
+            """SELECT delivery_id, repository, pr_number, status, result_json
+            FROM deliveries ORDER BY received_at DESC, rowid DESC LIMIT 20"""
+        ).fetchall()
+    reviews = []
+    for delivery_id, repository, pr_number, status, result_json in rows:
+        result = None
+        if result_json:
+            try:
+                result = json.loads(result_json)
+            except json.JSONDecodeError:
+                result = {"findings": [], "error": "Stored review result is invalid JSON"}
+        reviews.append(
+            {
+                "id": f"webhook:{delivery_id}",
+                "kind": "webhook",
+                "target": f"{repository}#{pr_number}",
+                "status": "completed" if status == "done" else status,
+                "phase": "Review complete" if status == "done" else f"Webhook review {status}",
+                "error": None if status != "failed" else "Review failed; see worker logs",
+                "result": result,
+            }
+        )
+    return reviews
+
+
 class DashboardASGI:
     def __init__(
         self,
@@ -143,14 +175,26 @@ class DashboardASGI:
             return
         if method == "GET" and path == "/api/reviews":
             jobs = [_job_payload(job, include_result=False) for job in self.state.jobs.values()]
-            await self._json(send, HTTPStatus.OK, {"reviews": jobs[-20:]})
+            webhook_reviews = _load_webhook_reviews(
+                Path(os.getenv("REVIEWER_WEBHOOK_DB", "deliveries.sqlite3"))
+            )
+            await self._json(send, HTTPStatus.OK, {"reviews": (jobs + webhook_reviews)[-20:]})
             return
         if method == "GET" and path == "/api/evaluation":
             await self._json(send, HTTPStatus.OK, {"report": _load_evaluation_report()})
             return
         if method == "GET" and path.startswith("/api/reviews/"):
-            job = self.state.jobs.get(path.rsplit("/", 1)[-1])
+            review_id = path.rsplit("/", 1)[-1]
+            job = self.state.jobs.get(review_id)
             if job is None:
+                if review_id.startswith("webhook:"):
+                    records = _load_webhook_reviews(
+                        Path(os.getenv("REVIEWER_WEBHOOK_DB", "deliveries.sqlite3"))
+                    )
+                    record = next((item for item in records if item["id"] == review_id), None)
+                    if record is not None:
+                        await self._json(send, HTTPStatus.OK, record)
+                        return
                 await self._json(send, HTTPStatus.NOT_FOUND, {"error": "Review not found"})
             else:
                 await self._json(send, HTTPStatus.OK, _job_payload(job))
@@ -220,12 +264,12 @@ class DashboardASGI:
 
 
 def serve_dashboard() -> None:
-    """Run the local dashboard at http://127.0.0.1:8090."""
+    """Run the local dashboard."""
 
     uvicorn.run(
         DashboardASGI(),
-        host="127.0.0.1",
-        port=8090,
+        host=os.getenv("REVIEWER_DASHBOARD_HOST", "127.0.0.1"),
+        port=int(os.getenv("REVIEWER_DASHBOARD_PORT", "8090")),
         limit_concurrency=32,
         timeout_keep_alive=5,
         access_log=False,

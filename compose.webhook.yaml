@@ -17,6 +17,17 @@ services:
       - review_data:/data
     ports:
       - "127.0.0.1:8080:8080"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz')",
+        ]
+      interval: 10s
+      timeout: 3s
+      retries: 5
     read_only: true
     tmpfs:
       - /tmp
@@ -33,13 +44,11 @@ services:
     image: reviewer-ai-webhook:local
     command: ["python", "-m", "reviewer_ai.webhook", "worker"]
     environment:
-      GITHUB_APP_ID: ${GITHUB_APP_ID:?Set GITHUB_APP_ID}
-      GITHUB_APP_PRIVATE_KEY_FILE: /run/secrets/github_app_key
+      GITHUB_TOKEN: ${GITHUB_TOKEN:?Set GITHUB_TOKEN}
       GROQ_API_KEY_FILE: /run/secrets/groq_api_key
       REVIEWER_REPOSITORY: ${REVIEWER_REPOSITORY:?Set REVIEWER_REPOSITORY}
       REVIEWER_WEBHOOK_DB: /data/deliveries.sqlite3
     secrets:
-      - github_app_key
       - groq_api_key
     volumes:
       - review_data:/data
@@ -52,13 +61,121 @@ services:
       - no-new-privileges:true
     restart: unless-stopped
 
+  dashboard:
+    build:
+      context: .
+      dockerfile: Dockerfile.webhook
+    image: reviewer-ai-webhook:local
+    command: ["python", "-m", "reviewer_ai.dashboard"]
+    environment:
+      REVIEWER_DASHBOARD_HOST: 0.0.0.0
+      REVIEWER_DASHBOARD_PORT: "8090"
+      REVIEWER_WEBHOOK_DB: /data/deliveries.sqlite3
+    volumes:
+      - review_data:/data
+    ports:
+      - "127.0.0.1:8090:8090"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+  cloudflared:
+    image: cloudflare/cloudflared:2025.11.1
+    command:
+      [
+        "tunnel",
+        "--no-autoupdate",
+        "--logfile",
+        "/tunnel/cloudflared.log",
+        "--url",
+        "http://receiver:8080",
+      ]
+    depends_on:
+      receiver:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - tunnel_data:/tunnel
+    restart: unless-stopped
+
+  tunnel-coordinator:
+    build:
+      context: .
+      dockerfile: Dockerfile.webhook
+    image: reviewer-ai-webhook:local
+    command:
+      [
+        "python",
+        "-m",
+        "reviewer_ai.webhook",
+        "tunnel-url",
+        "/tunnel/cloudflared.log",
+        "/data/public-webhook-url",
+      ]
+    depends_on:
+      - cloudflared
+    volumes:
+      - tunnel_data:/tunnel:ro
+      - review_data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: "no"
+
+  webhook-setup:
+    build:
+      context: .
+      dockerfile: Dockerfile.webhook
+    image: reviewer-ai-webhook:local
+    command:
+      [
+        "python",
+        "-m",
+        "reviewer_ai.webhook",
+        "register-webhook",
+        "/data/public-webhook-url",
+        "/run/secrets/webhook_secret",
+      ]
+    environment:
+      GITHUB_TOKEN: ${GITHUB_TOKEN:?Set GITHUB_TOKEN}
+      REVIEWER_REPOSITORY: ${REVIEWER_REPOSITORY:?Set REVIEWER_REPOSITORY}
+    depends_on:
+      tunnel-coordinator:
+        condition: service_completed_successfully
+    secrets:
+      - webhook_secret
+    volumes:
+      - review_data:/data:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: "no"
+
 volumes:
   review_data:
+  tunnel_data:
 
 secrets:
   webhook_secret:
     file: ${REVIEWER_SECRET_DIR:?Set REVIEWER_SECRET_DIR}/webhook_secret
-  github_app_key:
-    file: ${REVIEWER_SECRET_DIR:?Set REVIEWER_SECRET_DIR}/github-app.pem
   groq_api_key:
     file: ${REVIEWER_SECRET_DIR:?Set REVIEWER_SECRET_DIR}/groq_api_key

@@ -46,11 +46,7 @@ class ReviewQueue:
             if run_review is not None:
                 self._connection.execute(
                     "UPDATE deliveries SET status = 'pending' "
-                    "WHERE status = 'running' AND installation_id IS NOT NULL"
-                )
-                self._connection.execute(
-                    "UPDATE deliveries SET status = 'failed' "
-                    "WHERE status IN ('pending', 'running') AND installation_id IS NULL"
+                    "WHERE status = 'running'"
                 )
         self._thread: threading.Thread | None = None
         if run_review is not None:
@@ -58,7 +54,7 @@ class ReviewQueue:
             self._thread.start()
 
     def enqueue(
-        self, delivery_id: str, repository: str, pr_number: int, installation_id: int
+        self, delivery_id: str, repository: str, pr_number: int, installation_id: int | None
     ) -> bool:
         """Queue a delivery once; a redelivery can retry a previously failed job."""
         with self._lock, self._connection:
@@ -83,7 +79,7 @@ class ReviewQueue:
         with self._lock, self._connection:
             row = self._connection.execute(
                 """SELECT delivery_id, repository, pr_number, installation_id
-                   FROM deliveries WHERE status = 'pending' AND installation_id IS NOT NULL
+                   FROM deliveries WHERE status = 'pending'
                    ORDER BY received_at, rowid LIMIT 1"""
             ).fetchone()
             if row is not None:

@@ -15,7 +15,7 @@ DELIVERY_RE = re.compile(r"^[0-9a-fA-F-]{36}$")
 
 class QueueWriter(Protocol):
     def enqueue(
-        self, delivery_id: str, repository: str, pr_number: int, installation_id: int
+        self, delivery_id: str, repository: str, pr_number: int, installation_id: int | None
     ) -> bool: ...
 
 
@@ -48,17 +48,17 @@ def process_delivery(
         return HTTPStatus.OK, {"status": "ignored action"}
     repo_data = payload.get("repository")
     pr_data = payload.get("pull_request")
-    installation_data = payload.get("installation")
-    if not all(isinstance(item, dict) for item in (repo_data, pr_data, installation_data)):
-        return HTTPStatus.BAD_REQUEST, {"status": "missing repository, PR, or installation"}
+    if not all(isinstance(item, dict) for item in (repo_data, pr_data)):
+        return HTTPStatus.BAD_REQUEST, {"status": "missing repository or PR"}
     full_name = repo_data.get("full_name")
     pr_number = pr_data.get("number")
-    installation_id = installation_data.get("id")
+    installation_data = payload.get("installation")
+    installation_id = installation_data.get("id") if isinstance(installation_data, dict) else None
     if not isinstance(full_name, str) or full_name.casefold() != repository.casefold():
         return HTTPStatus.FORBIDDEN, {"status": "repository not allowed"}
     if isinstance(pr_number, bool) or not isinstance(pr_number, int) or pr_number < 1:
         return HTTPStatus.BAD_REQUEST, {"status": "invalid pull request number"}
-    if (
+    if installation_id is not None and (
         isinstance(installation_id, bool)
         or not isinstance(installation_id, int)
         or installation_id < 1

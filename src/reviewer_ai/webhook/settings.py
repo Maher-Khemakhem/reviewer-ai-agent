@@ -23,8 +23,7 @@ class ReceiverSettings(BaseSettings):
 class WorkerSettings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
-    github_app_id: int
-    github_app_private_key_file: Path
+    github_token: str
     groq_api_key_file: Path
     reviewer_repository: str
     reviewer_webhook_db: Path
@@ -35,6 +34,14 @@ class QueueSettings(BaseSettings):
 
     reviewer_repository: str
     reviewer_webhook_db: Path
+
+
+class WebhookRegistrationSettings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    reviewer_repository: str
+    github_token: str
+    github_api_url: str = "https://api.github.com"
 
 
 def check_repository(repository: str) -> None:

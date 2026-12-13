@@ -5,6 +5,7 @@ import threading
 from http import HTTPStatus
 
 from reviewer_ai.webhook import ReviewQueue, process_delivery, verify_signature
+from reviewer_ai.webhook.tunnel import extract_quick_tunnel_url
 
 SECRET = "example-webhook-secret-for-unit-tests"
 DELIVERY_ID = "01234567-89ab-cdef-0123-456789abcdef"
@@ -76,6 +77,18 @@ def test_pr_is_queued_once_and_other_actions_are_ignored() -> None:
     assert queue.calls == [(DELIVERY_ID, "owner/repo", 42, 123)]
 
 
+def test_plain_repository_webhook_without_installation_is_accepted() -> None:
+    queue = FakeQueue()
+    body = json.dumps(
+        {
+            "action": "opened",
+            "repository": {"full_name": "owner/repo"},
+            "pull_request": {"number": 42},
+        }
+    ).encode()
+    assert delivery(body=body, queue=queue)[0] == HTTPStatus.ACCEPTED
+
+
 def test_foreign_repository_is_rejected() -> None:
     queue = FakeQueue()
     status, _ = delivery(body=pr_payload(repository="other/repo"), queue=queue)
@@ -98,3 +111,24 @@ def test_accepted_delivery_survives_queue_restart(tmp_path) -> None:
         assert not restarted.enqueue(DELIVERY_ID, "owner/repo", 42, 123)
     finally:
         restarted.close()
+
+
+def test_extract_quick_tunnel_url() -> None:
+    output = "INF Your quick Tunnel has been created! https://Blue-fox.trycloudflare.com"
+    assert extract_quick_tunnel_url(output) == "https://Blue-fox.trycloudflare.com"
+    assert extract_quick_tunnel_url("no tunnel yet") is None
+
+
+def test_tunnel_url_command_accepts_log_and_output_paths(tmp_path, monkeypatch) -> None:
+    from reviewer_ai.webhook.__main__ import main
+
+    log = tmp_path / "cloudflared.log"
+    log.write_text("INF https://blue-fox.trycloudflare.com\n", encoding="utf-8")
+    output = tmp_path / "public-webhook-url"
+    monkeypatch.setattr("sys.argv", ["reviewer_ai.webhook", "tunnel-url", str(log), str(output)])
+
+    main()
+
+    assert output.read_text(encoding="utf-8") == (
+        "https://blue-fox.trycloudflare.com/webhook/github\n"
+    )

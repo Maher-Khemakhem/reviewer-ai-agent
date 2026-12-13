@@ -18,6 +18,8 @@ and `GITHUB_TOKEN` entries:
 
 ```dotenv
 REVIEWER_REPOSITORY=OWNER/REPO
+REVIEWER_SECRET_DIR=./secrets
+GITHUB_TOKEN=YOUR_FINE_GRAINED_READ_ONLY_TOKEN
 GITHUB_WEBHOOK_SECRET=YOUR_RANDOM_SECRET
 REVIEWER_WEBHOOK_PORT=8080
 ```
@@ -27,10 +29,46 @@ with `python -c "import secrets; print(secrets.token_hex(32))"`. Use the same
 secret in the GitHub webhook settings. It is separate from your Groq key. Do
 not commit or share either token or the webhook secret.
 
-The GitHub token needs only **Contents: read** and **Pull requests: read** for
-the target repository. The receiver refuses events for any other repository.
+The Compose deployment reads the Groq key and webhook secret from
+`REVIEWER_SECRET_DIR`. Create these files before starting it:
 
-## Run in Docker on Windows PowerShell
+```text
+secrets/groq_api_key
+secrets/webhook_secret
+```
+
+The repository value is the repository belonging to the account you want to
+test, for example `other-user/test-repository`. The `GITHUB_TOKEN` must be a
+fine-grained token limited to that repository with **Contents: read**,
+**Pull requests: read**, and **Metadata: read**. Do not put credentials in the
+repository or commit the `secrets` directory.
+
+The GitHub token needs **Contents: read**, **Pull requests: read**, and
+**Metadata: read** to review the repository. Automatic webhook registration
+also requires **Administration: read and write** for repository hooks. This
+permission manages the webhook only; the application does not request or use
+permission to create pull-request comments.
+
+## Run the local stack with Docker Compose
+
+The Compose deployment starts the receiver, review worker, local dashboard, and
+a Cloudflare Quick Tunnel:
+
+```powershell
+docker compose -f compose.webhook.yaml up --build
+```
+
+Open the dashboard at [http://127.0.0.1:8090](http://127.0.0.1:8090). The
+`cloudflared` container prints a temporary `trycloudflare.com` URL in its logs.
+The `tunnel-coordinator` service writes the complete webhook URL to
+`public-webhook-url`, and `webhook-setup` automatically creates or updates the
+repository webhook.
+
+The Quick Tunnel URL changes whenever the tunnel restarts. Keep the Compose
+stack running while GitHub needs to deliver events. A restart registers the new
+URL automatically.
+
+## Run only the receiver in Docker on Windows PowerShell
 
 From the project directory:
 
@@ -61,9 +99,11 @@ and run `cloudflared tunnel --url http://localhost:8080`. It prints a temporary
 when the tunnel restarts, so update the GitHub webhook URL each time. A stable
 deployment needs an always-on host and a stable HTTPS address.
 
-## Configure the repository webhook
+## Webhook registration
 
-In GitHub, open **Settings → Webhooks → Add webhook** and set:
+The `webhook-setup` service registers the webhook automatically when the stack
+starts. If the token does not have repository hook-management permission, add
+the webhook manually in GitHub under **Settings → Webhooks → Add webhook**:
 
 - **Payload URL:** `https://YOUR_PUBLIC_HOST/webhook/github`
 - **Content type:** `application/json`
@@ -78,5 +118,6 @@ before parsing the payload. Duplicate deliveries are ignored. Failed jobs can
 be retried by redelivering the event from GitHub's webhook delivery page.
 
 The receiver acknowledges a valid delivery before the model runs. Check the
-container logs for `Review result` or `Review failed`. Review findings are not
-sent back to GitHub in this version.
+container logs for `Review completed` or `Review failed`, then open the local
+dashboard to inspect stored findings. Review findings are not sent back to
+GitHub.
