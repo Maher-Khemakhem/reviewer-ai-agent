@@ -14,5 +14,7 @@ samples
 docs
 !docs/
 docs/*
-docs/specialist/
-!docs/specialist/**
+# Re-include these folders themselves: Git cannot re-include files whose parent folder is ignored.
+!docs/specialist/
+!docs/images/
+!docs/architecture/

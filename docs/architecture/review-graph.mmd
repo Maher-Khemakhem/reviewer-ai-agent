@@ -1,0 +1,79 @@
+---
+config:
+  theme: base
+  htmlLabels: false
+  fontFamily: "Segoe UI, Helvetica, Arial, sans-serif"
+  fontSize: 17
+  themeVariables:
+    fontFamily: "Segoe UI, Helvetica, Arial, sans-serif"
+    fontSize: "17px"
+    background: "#f5f7f3"
+    lineColor: "#17211f"
+    primaryColor: "#ffffff"
+    primaryBorderColor: "#17211f"
+    primaryTextColor: "#17211f"
+    clusterBkg: "#ffffff"
+    clusterBorder: "#d5ded8"
+    titleColor: "#66736e"
+    edgeLabelBackground: "#f5f7f3"
+  flowchart:
+    htmlLabels: false
+    wrappingWidth: 400
+    nodeSpacing: 22
+    rankSpacing: 48
+---
+%% LangGraph review pipeline (src/reviewer_ai/graph/workflow.py), styled to match the dashboard.
+%% Colours: black = Groq call, light green = Groq + deterministic code, white = deterministic only.
+%% Regenerate:
+%%   npx -y @mermaid-js/mermaid-cli -i docs/architecture/review-graph.mmd -o docs/architecture/review-graph.png -s 2 -b "#f5f7f3"
+%%   npx -y @mermaid-js/mermaid-cli -i docs/architecture/review-graph.mmd -o docs/architecture/review-graph.svg -b "#f5f7f3"
+flowchart LR
+    start(["START"]):::terminal --> fetch["fetch_pull_request
+    GitHub MCP · diff · added lines"]:::local
+    fetch --> triage["triage_review
+    Groq triage
+    path/diff fallback"]:::hybrid
+
+    subgraph Specialists["review_selected · one parallel task per selected specialist"]
+        correctness["correctness
+        Groq + Ruff F821 · F823 · F811"]:::hybrid
+        syntax["syntax
+        parsers: Python · Java · C++
+        JSON · YAML · TOML
+        Groq fallback for others"]:::hybrid
+        security["security
+        Groq"]:::llm
+        tests["tests
+        Groq"]:::llm
+        performance["performance
+        Groq"]:::llm
+    end
+
+    triage -- Send --> correctness
+    triage -- Send --> syntax
+    triage -- Send --> security
+    triage -- Send --> tests
+    triage -- Send --> performance
+
+    correctness --> verify
+    syntax --> verify
+    security --> verify
+    tests --> verify
+    performance --> verify
+
+    verify["verify_findings
+    deterministic
+    added lines only
+    confidence ≥ 0.65
+    dedupe · rank · top 5"]:::local
+    verify --> fixer["generate_code
+    Groq code fixer
+    edits re-parsed in memory"]:::hybrid
+    fixer --> done(["END
+    findings + code_edit"]):::terminal
+    verify -. fixes disabled .-> done
+
+    classDef llm fill:#17211f,stroke:#17211f,color:#d7f36b
+    classDef hybrid fill:#f4f9e1,stroke:#17211f,color:#17211f
+    classDef local fill:#ffffff,stroke:#17211f,color:#17211f
+    classDef terminal fill:#d7f36b,stroke:#17211f,color:#17211f

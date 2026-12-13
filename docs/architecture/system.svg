@@ -1,0 +1,139 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1700" height="990" viewBox="0 0 1700 990" role="img" aria-labelledby="t d">
+  <title id="t">Reviewer AI Agent: system architecture</title>
+  <desc id="d">Entry points (GitHub webhooks, browser, GitHub Action, reviewer CLI) feed a self-hosted Docker stack and a LangGraph review core, which reads pull requests through read-only GitHub MCP and the GitHub REST API and calls the Groq API.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#17211f"/></marker>
+    <marker id="arrow-muted" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#66736e"/></marker>
+    <style>
+      .mono { font-family: 'DM Mono',Consolas,'SFMono-Regular',Menlo,monospace; fill: #17211f; }
+      .label { font-family: 'DM Mono',Consolas,'SFMono-Regular',Menlo,monospace; fill: #66736e; letter-spacing: 1.5px; }
+      .title { font-family: 'Space Grotesk','Segoe UI',Helvetica,Arial,sans-serif; font-weight: 600; fill: #17211f; }
+      .panel { fill: #ffffff; stroke: #d5ded8; stroke-width: 1.2; }
+      .box { stroke: #17211f; stroke-width: 1.6; }
+      .edge { fill: none; stroke: #17211f; stroke-width: 1.7; stroke-linejoin: round; }
+      .edge.dashed { stroke: #66736e; stroke-dasharray: 6 5; }
+    </style>
+  </defs>
+  <rect width="1700" height="990" fill="#f5f7f3"/>
+  <text class="title" x="40" y="58" font-size="30">Reviewer AI Agent<tspan style="fill:#66736e;font-weight:400"> · system architecture</tspan></text>
+  <text class="mono" x="40" y="88" font-size="14" text-anchor="start" style="fill:#66736e">Self-hosted, read-only pull-request review: runtime components and data flow</text>
+  <rect class="panel" x="40" y="120" width="260" height="790" rx="18"/>
+  <rect x="62" y="143" width="12" height="12" rx="3" fill="#f3b84b"/>
+  <text class="label" x="82" y="154" font-size="13" text-anchor="start">ENTRY POINTS</text>
+  <rect class="panel" x="340" y="120" width="940" height="470" rx="18"/>
+  <rect x="362" y="143" width="12" height="12" rx="3" fill="#5cb889"/>
+  <text class="label" x="382" y="154" font-size="13" text-anchor="start">DOCKER STACK</text>
+  <text class="mono" x="1258" y="154" font-size="13" text-anchor="end" style="fill:#66736e">compose.webhook.yaml</text>
+  <rect class="panel" x="340" y="640" width="940" height="270" rx="18"/>
+  <text class="label" x="1258" y="890" font-size="13" text-anchor="end">REVIEW CORE · reviewer_ai</text>
+  <rect x="1017.0" y="879" width="12" height="12" rx="3" fill="#d7f36b"/>
+  <rect class="panel" x="1330" y="120" width="330" height="790" rx="18"/>
+  <rect x="1352" y="143" width="12" height="12" rx="3" fill="#8eb8de"/>
+  <text class="label" x="1372" y="154" font-size="13" text-anchor="start">EXTERNAL SERVICES</text>
+  <rect class="box" x="65" y="180" width="210" height="80" rx="12" fill="#ffffff"/>
+  <text class="title" x="170.0" y="216.0" font-size="19" text-anchor="middle">GitHub repo</text>
+  <text class="mono" x="170.0" y="240.0" font-size="14" text-anchor="middle" style="fill:#66736e">pull_request event</text>
+  <rect class="box" x="65" y="465" width="210" height="80" rx="12" fill="#ffffff"/>
+  <text class="title" x="170.0" y="501.0" font-size="19" text-anchor="middle">You · browser</text>
+  <text class="mono" x="170.0" y="525.0" font-size="14" text-anchor="middle" style="fill:#66736e">127.0.0.1:8090</text>
+  <rect class="box" x="65" y="610" width="210" height="70" rx="12" fill="#ffffff"/>
+  <text class="title" x="170.0" y="641.0" font-size="19" text-anchor="middle">GitHub Action</text>
+  <text class="mono" x="170.0" y="665.0" font-size="14" text-anchor="middle" style="fill:#66736e">action.yml</text>
+  <rect class="box" x="65" y="730" width="210" height="80" rx="12" fill="#ffffff"/>
+  <text class="title" x="170.0" y="766.0" font-size="19" text-anchor="middle">reviewer CLI</text>
+  <text class="mono" x="170.0" y="790.0" font-size="14" text-anchor="middle" style="fill:#66736e">review · folder · eval</text>
+  <rect class="box" x="380" y="180" width="240" height="80" rx="12" fill="#ffffff"/>
+  <text class="title" x="500.0" y="216.0" font-size="19" text-anchor="middle">cloudflared</text>
+  <text class="mono" x="500.0" y="240.0" font-size="14" text-anchor="middle" style="fill:#66736e">Quick Tunnel</text>
+  <rect class="box" x="700" y="180" width="240" height="80" rx="12" fill="#ffffff" stroke-dasharray="6 5"/>
+  <text class="title" x="820.0" y="216.0" font-size="19" text-anchor="middle">tunnel-coordinator</text>
+  <text class="mono" x="820.0" y="240.0" font-size="14" text-anchor="middle" style="fill:#66736e">one-shot</text>
+  <rect class="box" x="1020" y="180" width="240" height="80" rx="12" fill="#ffffff" stroke-dasharray="6 5"/>
+  <text class="title" x="1140.0" y="216.0" font-size="19" text-anchor="middle">webhook-setup</text>
+  <text class="mono" x="1140.0" y="240.0" font-size="14" text-anchor="middle" style="fill:#66736e">one-shot</text>
+  <rect class="box" x="380" y="320" width="240" height="80" rx="12" fill="#ffffff"/>
+  <text class="title" x="500.0" y="356.0" font-size="19" text-anchor="middle">receiver</text>
+  <text class="mono" x="500.0" y="380.0" font-size="14" text-anchor="middle" style="fill:#66736e">webhook.server :8080</text>
+  <path class="box" fill="#ffffff" d="M700,474 A120,14 0 0 1 940,474 L940,536 A120,14 0 0 1 700,536 Z"/>
+  <path class="box" fill="none" d="M700,474 A120,14 0 0 0 940,474"/>
+  <text class="title" x="820" y="510" font-size="19" text-anchor="middle">SQLite</text>
+  <text class="mono" x="820" y="534" font-size="14" text-anchor="middle" style="fill:#66736e">deliveries.sqlite3</text>
+  <rect class="box" x="380" y="460" width="240" height="90" rx="12" fill="#f4f9e1"/>
+  <text class="title" x="500.0" y="501.0" font-size="19" text-anchor="middle">dashboard</text>
+  <text class="mono" x="500.0" y="525.0" font-size="14" text-anchor="middle" style="fill:#66736e">control room :8090</text>
+  <rect class="box" x="1020" y="460" width="240" height="90" rx="12" fill="#ffffff"/>
+  <text class="title" x="1140.0" y="501.0" font-size="19" text-anchor="middle">worker</text>
+  <text class="mono" x="1140.0" y="525.0" font-size="14" text-anchor="middle" style="fill:#66736e">webhook.worker</text>
+  <rect class="box" x="380" y="720" width="240" height="100" rx="12" fill="#ffffff"/>
+  <text class="title" x="500.0" y="766.0" font-size="19" text-anchor="middle">folder snapshot</text>
+  <text class="mono" x="500.0" y="790.0" font-size="14" text-anchor="middle" style="fill:#66736e">folder.py</text>
+  <rect x="700" y="700" width="560" height="160" rx="14" fill="#17211f"/>
+  <text class="title" x="980" y="748" font-size="24" text-anchor="middle" style="fill:#d7f36b">LangGraph review graph</text>
+  <text class="mono" x="980" y="774" font-size="14" text-anchor="middle" style="fill:#aab8b2">graph.workflow</text>
+  <text class="mono" x="980" y="818" font-size="15" text-anchor="middle" style="fill:#e8eee8">fetch → triage → 5 specialists → verify → code fixer</text>
+  <rect class="box" x="1360" y="320" width="280" height="80" rx="12" fill="#eef4fa"/>
+  <text class="title" x="1500.0" y="356.0" font-size="19" text-anchor="middle">GitHub REST API</text>
+  <text class="mono" x="1500.0" y="380.0" font-size="14" text-anchor="middle" style="fill:#66736e">webhooks · diff fallback</text>
+  <rect class="box" x="1360" y="720" width="280" height="80" rx="12" fill="#eef4fa"/>
+  <text class="title" x="1500.0" y="756.0" font-size="19" text-anchor="middle">GitHub MCP</text>
+  <text class="mono" x="1500.0" y="780.0" font-size="14" text-anchor="middle" style="fill:#66736e">read-only · PR, diff, files</text>
+  <rect class="box" x="1360" y="820" width="280" height="70" rx="12" fill="#eef4fa"/>
+  <text class="title" x="1500.0" y="851.0" font-size="19" text-anchor="middle">Groq API</text>
+  <text class="mono" x="1500.0" y="875.0" font-size="14" text-anchor="middle" style="fill:#66736e">gpt-oss-120b</text>
+  <path class="edge" d="M275,220 L378,220" marker-end="url(#arrow)"/>
+  <rect x="298.2" y="208" width="55.5" height="24" rx="12" fill="#f5f7f3" stroke="#d5ded8"/>
+  <text class="mono" x="326" y="224.5" font-size="13" text-anchor="middle">HTTPS</text>
+  <path class="edge dashed" d="M620,220 L698,220" marker-end="url(#arrow-muted)"/>
+  <rect x="639.1" y="208" width="39.7" height="24" rx="12" fill="#ffffff" stroke="#d5ded8"/>
+  <text class="mono" x="659" y="224.5" font-size="13" text-anchor="middle">log</text>
+  <path class="edge dashed" d="M940,220 L1018,220" marker-end="url(#arrow-muted)"/>
+  <rect x="959.1" y="208" width="39.7" height="24" rx="12" fill="#ffffff" stroke="#d5ded8"/>
+  <text class="mono" x="979" y="224.5" font-size="13" text-anchor="middle">URL</text>
+  <path class="edge dashed" d="M1260,220 L1500,220 L1500,318" marker-end="url(#arrow-muted)"/>
+  <rect x="1428.8" y="258" width="142.4" height="24" rx="12" fill="#ffffff" stroke="#d5ded8"/>
+  <text class="mono" x="1500" y="274.5" font-size="13" text-anchor="middle">register webhook</text>
+  <path class="edge" d="M500,260 L500,318" marker-end="url(#arrow)"/>
+  <text class="mono" x="512" y="294" font-size="13" text-anchor="start" style="fill:#66736e">HTTP</text>
+  <path class="edge" d="M620,360 L820,360 L820,458" marker-end="url(#arrow)"/>
+  <rect x="684.4" y="348" width="71.3" height="24" rx="12" fill="#ffffff" stroke="#d5ded8"/>
+  <text class="mono" x="720" y="364.5" font-size="13" text-anchor="middle">enqueue</text>
+  <path class="edge" d="M940,492 L1018,492" marker-end="url(#arrow)"/>
+  <rect x="943.4" y="480" width="71.3" height="24" rx="12" fill="#ffffff" stroke="#d5ded8"/>
+  <text class="mono" x="979" y="496.5" font-size="13" text-anchor="middle">dequeue</text>
+  <path class="edge" d="M1020,526 L942,526" marker-end="url(#arrow)"/>
+  <rect x="943.4" y="514" width="71.3" height="24" rx="12" fill="#ffffff" stroke="#d5ded8"/>
+  <text class="mono" x="979" y="530.5" font-size="13" text-anchor="middle">results</text>
+  <path class="edge" d="M700,505 L622,505" marker-end="url(#arrow)"/>
+  <rect x="637.2" y="493" width="47.6" height="24" rx="12" fill="#ffffff" stroke="#d5ded8"/>
+  <text class="mono" x="661" y="509.5" font-size="13" text-anchor="middle">read</text>
+  <path class="edge" d="M275,505 L378,505" marker-end="url(#arrow)"/>
+  <path class="edge" d="M460,550 L460,718" marker-end="url(#arrow)"/>
+  <rect x="400.6" y="664" width="118.7" height="24" rx="12" fill="#ffffff" stroke="#d5ded8"/>
+  <text class="mono" x="460" y="680.5" font-size="13" text-anchor="middle">folder review</text>
+  <path class="edge" d="M580,550 L580,615 L780,615 L780,698" marker-end="url(#arrow)"/>
+  <rect x="646.5" y="603" width="87.1" height="24" rx="12" fill="#f5f7f3" stroke="#d5ded8"/>
+  <text class="mono" x="690" y="619.5" font-size="13" text-anchor="middle">PR review</text>
+  <path class="edge" d="M1100,550 L1100,698" marker-end="url(#arrow)"/>
+  <rect x="1056.5" y="603" width="87.1" height="24" rx="12" fill="#f5f7f3" stroke="#d5ded8"/>
+  <text class="mono" x="1100" y="619.5" font-size="13" text-anchor="middle">review PR</text>
+  <path class="edge" d="M620,770 L698,770" marker-end="url(#arrow)"/>
+  <path class="edge" d="M170,680 L170,728" marker-end="url(#arrow)"/>
+  <rect x="102.8" y="692" width="134.5" height="24" rx="12" fill="#ffffff" stroke="#d5ded8"/>
+  <text class="mono" x="170" y="708.5" font-size="13" text-anchor="middle">uv run reviewer</text>
+  <path class="edge" d="M275,770 L378,770" marker-end="url(#arrow)"/>
+  <path class="edge" d="M170,810 L170,885 L760,885 L760,862" marker-end="url(#arrow)"/>
+  <rect x="426.4" y="873" width="87.1" height="24" rx="12" fill="#ffffff" stroke="#d5ded8"/>
+  <text class="mono" x="470" y="889.5" font-size="13" text-anchor="middle">review PR</text>
+  <path class="edge dashed" d="M1260,712 L1305,712 L1305,360 L1358,360" marker-end="url(#arrow-muted)"/>
+  <rect x="1245.7" y="603" width="118.7" height="24" rx="12" fill="#f5f7f3" stroke="#d5ded8"/>
+  <text class="mono" x="1305" y="619.5" font-size="13" text-anchor="middle">diff fallback</text>
+  <path class="edge" d="M1260,760 L1358,760" marker-end="url(#arrow)"/>
+  <path class="edge" d="M1260,845 L1358,845" marker-end="url(#arrow)"/>
+  <path class="edge" d="M40,952 L90,952" marker-end="url(#arrow)"/>
+  <text class="mono" x="100" y="957" font-size="13" text-anchor="start" style="fill:#66736e">request / data flow</text>
+  <path class="edge dashed" d="M300,952 L350,952" marker-end="url(#arrow-muted)"/>
+  <text class="mono" x="360" y="957" font-size="13" text-anchor="start" style="fill:#66736e">setup or fallback path</text>
+  <rect x="590" y="942" width="34" height="20" rx="5" fill="#ffffff" stroke="#17211f" stroke-width="1.6" stroke-dasharray="6 5"/>
+  <text class="mono" x="634" y="957" font-size="13" text-anchor="start" style="fill:#66736e">one-shot container</text>
+  <text class="mono" x="1660" y="957" font-size="13" text-anchor="end" style="fill:#66736e">Read-only: PR code is never checked out, executed, or committed.</text>
+</svg>
